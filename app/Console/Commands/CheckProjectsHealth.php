@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Models\Project;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Http;
+use App\Support\LsmPluginVersion;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -114,6 +115,9 @@ class CheckProjectsHealth extends Command
                 $updateData['wp_version'] = $wpHealth['wordpress']['version'] ?? null;
                 $updateData['php_version'] = $wpHealth['php']['version'] ?? null;
                 $updateData['outdated_plugins_count'] = $wpHealth['plugins']['outdated_count'] ?? 0;
+                if ($lsmVersion = LsmPluginVersion::fromHealth($wpHealth)) {
+                    $updateData['lsm_plugin_version'] = $lsmVersion;
+                }
             }
         }
 

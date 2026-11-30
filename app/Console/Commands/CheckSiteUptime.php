@@ -9,6 +9,7 @@ use App\Notifications\SiteDownNotification;
 use App\Notifications\SiteRecoveredNotification;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Http;
+use App\Support\LsmPluginVersion;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -317,6 +318,9 @@ class CheckSiteUptime extends Command
             $updateData['wp_version'] = $data['wordpress']['version'] ?? null;
             $updateData['php_version'] = $data['php']['version'] ?? null;
             $updateData['outdated_plugins_count'] = $data['plugins']['outdated_count'] ?? 0;
+            if ($lsmVersion = LsmPluginVersion::fromHealth($healthData)) {
+                $updateData['lsm_plugin_version'] = $lsmVersion;
+            }
             // ssl_status is owned by projects:health-check, whose certificate
             // probe can distinguish valid/expiring_soon/expired — the plugin's
             // boolean would flatten that back to 'valid' on every run.

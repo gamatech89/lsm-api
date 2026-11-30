@@ -36,6 +36,7 @@ class Project extends Model
         'last_health_details',
         'wp_version',
         'php_version',
+        'lsm_plugin_version',
         'outdated_plugins_count',
         'ssl_status',
         'ssl_expires_at',
