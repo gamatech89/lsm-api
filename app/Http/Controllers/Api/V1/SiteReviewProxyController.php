@@ -2,13 +2,13 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Support\UrlGuard;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Http;
 
 class SiteReviewProxyController extends Controller
 {
-    private const ALLOWED_SCHEMES = ['http', 'https'];
     private const MAX_REDIRECTS = 5;
 
     // Script injected into every proxied page to relay scroll position to parent
@@ -29,46 +29,6 @@ JS;
      * that resolves to (or is) a private/reserved/link-local address — which
      * includes cloud metadata endpoints like 169.254.169.254.
      */
-    private function isBlockedUrl(string $url): bool
-    {
-        $parts = parse_url($url);
-        if (! $parts || empty($parts['host'])) {
-            return true;
-        }
-
-        $scheme = strtolower($parts['scheme'] ?? '');
-        if (! in_array($scheme, self::ALLOWED_SCHEMES, true)) {
-            return true;
-        }
-
-        // Strip brackets from IPv6 literals, e.g. [::1]
-        $host = trim($parts['host'], '[]');
-
-        // IP literal → validate directly; hostname → validate ALL resolved A records.
-        if (filter_var($host, FILTER_VALIDATE_IP)) {
-            $ips = [$host];
-        } else {
-            $ips = gethostbynamel($host) ?: [];
-        }
-
-        if (empty($ips)) {
-            return true; // fail closed when resolution fails
-        }
-
-        foreach ($ips as $ip) {
-            $public = filter_var(
-                $ip,
-                FILTER_VALIDATE_IP,
-                FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE
-            );
-            if ($public === false) {
-                return true; // any private/reserved hop → block the whole request
-            }
-        }
-
-        return false;
-    }
-
     /**
      * Resolve a redirect Location (absolute or relative) into an absolute URL.
      * Relative locations stay on the already-validated host.
@@ -106,7 +66,7 @@ JS;
         $upstream = null;
 
         for ($hop = 0; $hop <= self::MAX_REDIRECTS; $hop++) {
-            if ($this->isBlockedUrl($currentUrl)) {
+            if (UrlGuard::isBlocked($currentUrl)) {
                 return response('Forbidden', 403);
             }
 
