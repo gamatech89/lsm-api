@@ -56,6 +56,21 @@ test('empty and cut-off pages are broken', function () {
     expect(rules(['flags' => ['no_html_end']]))->toContain('cut_off');
 });
 
+test('a redirect loop after the update is broken, the same redirect before and after is not', function () {
+    expect(rules(['status' => 301, 'bytes' => 0, 'title' => null]))->toContain('redirect_loop');
+
+    $loop = probe(['status' => 302, 'bytes' => 0, 'title' => null]);
+    expect(UpdateCheckRules::compare(snap(['/' => $loop]), snap(['/' => $loop])))->toBe([]);
+    expect(collect(UpdateCheckRules::compare(null, snap(['/' => $loop])))->pluck('rule')->all())->toBe(['redirect_loop']);
+});
+
+test('a page that was already tiny before is not broken for being tiny', function () {
+    $tiny = probe(['bytes' => 300]);
+
+    expect(UpdateCheckRules::compare(snap(['/' => $tiny]), snap(['/' => $tiny])))->toBe([]);
+    expect(collect(UpdateCheckRules::compare(null, snap(['/' => $tiny])))->pluck('rule')->all())->toBe(['too_small']);
+});
+
 test('a page that was 2xx and is now 404 is broken', fn () => expect(rules(['status' => 404]))->toContain('now_4xx'));
 
 test('a hidden login that stays 404 is fine', function () {

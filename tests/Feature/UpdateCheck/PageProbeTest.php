@@ -61,6 +61,23 @@ test('flags maintenance, fatal text, db error, php warning, login form, challeng
     expect(PageProbe::flags('<html><head><title>Attention Required! | Cloudflare</title></head></html>', 403))->toContain('challenge');
 });
 
+test('German critical error wording in every case is recognised', function () {
+    expect(PageProbe::flags('<html>Es gab einen kritischen Fehler auf deiner Website.</html>', 500))->toContain('critical_error');
+    expect(PageProbe::flags('<html>Auf der Website ist ein kritischer Fehler aufgetreten.</html>', 500))->toContain('critical_error');
+});
+
+test('fatal error text counts only in PHP\'s own format, not in page content', function () {
+    expect(PageProbe::flags('<html><p>How to fix a Fatal error in WordPress</p></html>', 200))->not->toContain('fatal_text');
+    expect(PageProbe::flags('<html><b>Fatal error</b>:  Uncaught Error: x in /a.php:3</html>', 200))->toContain('fatal_text');
+    expect(PageProbe::flags('PHP Fatal error: Uncaught Error', 500))->toContain('fatal_text');
+});
+
+test('a Wordfence rate-limit page is a block, not an error', function () {
+    $wf = '<html><head><title>Your access to this site has been limited by the site owner</title></head><body>Wordfence</body></html>';
+
+    expect(PageProbe::flags($wf, 503))->toContain('challenge');
+});
+
 test('normal pages get no flags and a login form needs a 200', function () {
     expect(PageProbe::flags('<html><head><title>Start</title></head><body>Willkommen</body></html>', 200))->toBe([]);
     expect(PageProbe::flags('<html><form id="loginform"></form></html>', 500))->not->toContain('login_form');

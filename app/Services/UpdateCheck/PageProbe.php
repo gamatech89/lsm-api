@@ -65,10 +65,13 @@ class PageProbe
         if (stripos($body, 'id="error-page"') !== false || stripos($body, "id='error-page'") !== false) {
             $flags[] = 'error_page';
         }
-        if (stripos($body, 'There has been a critical error') !== false || stripos($body, 'kritischer Fehler') !== false) {
+        // German: "Es gab einen kritischen Fehler…", "ein kritischer Fehler ist aufgetreten"
+        if (stripos($body, 'There has been a critical error') !== false || preg_match('~kritische[nr]?\s+Fehler~iu', $body)) {
             $flags[] = 'critical_error';
         }
-        if (stripos($body, 'Fatal error') !== false || stripos($body, 'Parse error') !== false) {
+        // PHP's own output ("Fatal error: …", "<b>Fatal error</b>: …", "PHP Parse error: …"),
+        // not a page that merely talks about fatal errors.
+        if (preg_match('~(Fatal|Parse) error(</b>)?\s*:~i', $body)) {
             $flags[] = 'fatal_text';
         }
         if (stripos($body, 'Error establishing a database connection') !== false) {
@@ -85,7 +88,8 @@ class PageProbe
             $flags[] = 'login_form';
         }
         if ((stripos($body, 'Just a moment...') !== false && (stripos($body, 'challenge-platform') !== false || stripos($body, 'cf-') !== false))
-            || stripos($body, '<title>Attention Required') !== false) {
+            || stripos($body, '<title>Attention Required') !== false
+            || stripos($body, 'Your access to this site has been limited') !== false) { // Wordfence rate limit (503)
             $flags[] = 'challenge';
         }
         $looksLikeHtml = stripos($body, '<html') !== false

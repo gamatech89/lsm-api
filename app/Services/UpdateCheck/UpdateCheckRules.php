@@ -183,11 +183,16 @@ final class UpdateCheckRules
         if ($wasNormal && $status >= 400) {
             return ['now_4xx', "{$label}: answers {$status}{$since}"];
         }
+        // The probe returns a 3xx only when it still redirects after 3 hops (or has no Location):
+        // visitors get "too many redirects". Fine if it was exactly like this before.
+        if ($status >= 300 && $status < 400 && ! ($hasBefore && ($b['status'] ?? 0) >= 300 && ($b['status'] ?? 0) < 400)) {
+            return ['redirect_loop', "{$label}: endless redirect (still redirecting after 3 redirects){$since}"];
+        }
         if ($wasNormal && ! self::sameHost($b['final_host'] ?? null, $a['final_host'] ?? null)) {
             return ['other_host', "{$label}: now redirects to " . ($a['final_host'] ?? 'another site')];
         }
         if ($status >= 200 && $status < 300) {
-            if ((int) $a['bytes'] < self::MIN_BYTES) {
+            if ((int) $a['bytes'] < self::MIN_BYTES && ! ($hasBefore && (int) ($b['bytes'] ?? 0) < self::MIN_BYTES)) {
                 return ['too_small', "{$label}: almost empty page ({$a['bytes']} bytes){$since}"];
             }
             if ($wasNormal && (int) $b['bytes'] >= self::MIN_BYTES && (int) $a['bytes'] < self::SHRINK_RATIO * (int) $b['bytes']) {
