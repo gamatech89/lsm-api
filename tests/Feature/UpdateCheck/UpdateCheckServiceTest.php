@@ -43,6 +43,10 @@ function fakeWordPress(array &$state): void
             return Http::response('', 302, ['Location' => 'https://client.example.com/wp-login.php?redirect_to=x']);
         }
 
+        if (isset($state['fatal_every_page_load'])) {
+            $state['errors'][0]['count']++; // some code path still crashes on every page load
+        }
+
         $queue = &$state['pages'][$path];
         if (! is_array($queue) || $queue === []) {
             return Http::response(SVC_HOME, 200);
@@ -274,7 +278,7 @@ test('finish on a finished record changes nothing; again reruns the after step',
     expect($this->svc->finish($c->fresh(), again: true)->status)->toBe('ok');
 });
 
-test('check again only counts PHP errors that are new since the last check', function () {
+test('check again only counts PHP errors that happen during the new check', function () {
     $state = ['errors' => []];
     fakeWordPress($state);
     $c = $this->svc->start($this->p, null, 'app', 'plugin', 'imagify');
@@ -282,11 +286,14 @@ test('check again only counts PHP errors that are new since the last check', fun
     $state['errors'] = [['hash' => 'f1', 'type' => 'fatal', 'count' => 1, 'plugin_slug' => 'imagify', 'file' => '/wp-content/plugins/imagify/a.php']];
     expect($this->svc->finish($c)->status)->toBe('warning');
 
-    // fixed: the old fatal stays in the plugin's list but doesn't happen again
+    // visitors loaded the broken page before it was fixed: the count rose after the check
+    $state['errors'][0]['count'] = 7;
+
+    // fixed: the fatal stays in the plugin's list but doesn't happen during the new check
     expect($this->svc->finish($c->fresh(), again: true)->status)->toBe('ok');
 
-    // still crashing: the count goes up again
-    $state['errors'][0]['count'] = 4;
+    // still crashing: the count goes up while the check loads the pages
+    $state['fatal_every_page_load'] = true;
     expect($this->svc->finish($c->fresh(), again: true)->status)->toBe('warning');
 });
 

@@ -129,11 +129,12 @@ class UpdateCheckService
             $project = $check->project;
             $paths = array_map('strval', array_keys($check->before['pages'] ?? [])) ?: $this->pathsFor($project, false);
 
-            // "Check again" asks "is it fine now?": PHP errors already reported by the last
-            // check don't count again (a count that keeps rising still does). Pages are
-            // always compared with the state before the update.
-            $phpBaseline = $again && isset($check->after['php_errors'])
-                ? $check->after['php_errors']
+            // "Check again" asks "does the site still crash now?": the PHP error list is read
+            // right before this pass loads the pages, so only errors that happen during the
+            // check count — not the ones logged while the site was broken (by the last check,
+            // visitors or health checks). Pages are always compared with the state before the update.
+            $phpBaseline = $again
+                ? $this->phpErrors($project)
                 : ($check->before['php_errors'] ?? null);
 
             $after = $this->snapshot($project, $check->action, $paths, self::FIRST_TIMEOUT, false);
