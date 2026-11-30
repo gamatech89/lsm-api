@@ -24,12 +24,23 @@ use Illuminate\Validation\ValidationException;
 class UpdateCheckController extends Controller
 {
     public const MAX_PAGES = 6;
+    public const ORPHAN_MINUTES = 30;
 
     public function __construct(private readonly UpdateCheckService $service) {}
 
     public function index(Project $project): AnonymousResourceCollection
     {
         Gate::authorize('view', $project);
+
+        // A check whose page was closed (or whose request timed out) never got its after step.
+        $project->updateChecks()
+            ->where('status', UpdateCheck::STATUS_RUNNING)
+            ->where('started_at', '<', now()->subMinutes(self::ORPHAN_MINUTES))
+            ->update([
+                'status' => UpdateCheck::STATUS_FAILED,
+                'reason' => 'The check was not finished (the page was closed or a request timed out).',
+                'finished_at' => now(),
+            ]);
 
         $checks = $project->updateChecks()
             ->with('user:id,name')
@@ -59,9 +70,12 @@ class UpdateCheckController extends Controller
     {
         Gate::authorize('update', $project);
 
-        $data = $request->validate(['again' => ['sometimes', 'boolean']]);
+        $data = $request->validate([
+            'again' => ['sometimes', 'boolean'],
+            'stop_waiting' => ['sometimes', 'boolean'],
+        ]);
 
-        $check = $this->service->finish($updateCheck, (bool) ($data['again'] ?? false));
+        $check = $this->service->finish($updateCheck, (bool) ($data['again'] ?? false), (bool) ($data['stop_waiting'] ?? false));
 
         return new UpdateCheckResource($check->load('user:id,name'));
     }

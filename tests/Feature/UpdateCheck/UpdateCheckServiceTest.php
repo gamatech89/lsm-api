@@ -25,7 +25,12 @@ function fakeWordPress(array &$state): void
     Http::fake(function (Request $r) use (&$state) {
         $path = parse_url($r->url(), PHP_URL_PATH) ?: '/';
 
+        if ($path === '/wp-json/lsm/v1/updates') {
+            return Http::response(['success' => true, 'data' => ['plugins' => $state['pending'] ?? [], 'themes' => [], 'core' => null]]);
+        }
         if (str_contains($path, '/wp-json/lsm/v1/errors/list')) {
+            $state['errors_calls'] = ($state['errors_calls'] ?? 0) + 1;
+
             return ($state['errors'] ?? []) === false ? Http::response('nope', 500) : Http::response(['success' => true, 'data' => $state['errors'] ?? []]);
         }
         if (str_contains($path, '/wp-json/lsm/v1/activity/list')) {
@@ -311,6 +316,64 @@ test('the after step reads PHP errors again after its retry, so check again is c
 
     unset($state['fatal_per_broken_load']); // fixed
     expect($this->svc->finish($c->fresh(), again: true)->status)->toBe('ok');
+});
+
+test('an empty update answer after 60 s still waits (a gateway timeout, the plugin may still run)', function () {
+    $state = [];
+    fakeWordPress($state);
+    $c = $this->svc->start($this->p, null, 'app', 'plugins_all', null);
+    $this->svc->recordUpdateResult($c, null, 60.0);
+
+    expect($this->svc->finish($c)->notes)->toContain('waiting_for_update');
+});
+
+test('update all counts new warnings only from plugins that had an update', function () {
+    $state = ['errors' => [], 'pending' => [['slug' => 'yoast', 'name' => 'Yoast SEO']]];
+    fakeWordPress($state);
+    $c = $this->svc->start($this->p, null, 'app', 'plugins_all', null);
+    $this->svc->recordUpdateResult($c, ['updated' => ['Yoast SEO'], 'failed' => []], 20.0);
+    $state['errors'] = [
+        ['hash' => 'w1', 'type' => 'warning', 'count' => 1, 'plugin_slug' => 'yoast', 'file' => '/wp-content/plugins/yoast/a.php'],
+        ['hash' => 'w2', 'type' => 'warning', 'count' => 1, 'plugin_slug' => 'other', 'file' => '/wp-content/plugins/other/a.php'],
+    ];
+
+    $done = $this->svc->finish($c);
+
+    expect($c->fresh()->before['updating_plugins'])->toBe(['yoast'])
+        ->and(collect($done->findings)->pluck('text')->all())->toBe(['PHP errors: 1 new warning in plugin "yoast"']);
+});
+
+test('stop waiting keeps the before baseline, so fatals logged during the update count', function () {
+    $state = ['errors' => []];
+    fakeWordPress($state);
+    $c = $this->svc->start($this->p, null, 'app', 'plugins_all', null);
+    $this->svc->recordUpdateResult($c, null, 120.0);
+    $state['errors'] = [['hash' => 'f1', 'type' => 'fatal', 'count' => 1, 'plugin_slug' => 'imagify', 'file' => 'x']];
+
+    $done = $this->svc->finish($c, stopWaiting: true);
+
+    expect($done->status)->toBe('warning')->and(collect($done->findings)->pluck('rule'))->toContain('new_fatal');
+});
+
+test('PHP errors are not read when the homepage gives no answer', function () {
+    $state = ['pages' => ['/' => [[200, SVC_HOME], 'down']]];
+    fakeWordPress($state);
+    $c = $this->svc->start($this->p, null, 'app', 'plugin', 'imagify');
+    $this->svc->recordUpdateResult($c, ['success' => true], 5.0);
+    $calls = $state['errors_calls'];
+
+    $done = $this->svc->finish($c);
+
+    expect($done->status)->toBe('broken')->and($state['errors_calls'])->toBe($calls);
+});
+
+test('around answers in time for an unreachable site: no plugin calls after the homepage times out', function () {
+    $state = ['pages' => ['/' => ['down']]];
+    fakeWordPress($state);
+
+    $out = $this->svc->around($this->p, null, 'ai', 'plugin', 'imagify', fn () => null);
+
+    expect($out['check']->status)->toBe('broken')->and($state['errors_calls'] ?? 0)->toBe(0);
 });
 
 test('around runs all three steps and returns check and result', function () {

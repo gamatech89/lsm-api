@@ -36,7 +36,11 @@ final class PhpErrorDiff
         return $out;
     }
 
-    public static function findings(?array $before, ?array $after, string $action, ?string $target): array
+    /**
+     * @param  array<int, string>|null  $updatingPlugins  slugs that had a pending update (update all);
+     *                                                     null = unknown, then warnings don't count
+     */
+    public static function findings(?array $before, ?array $after, string $action, ?string $target, ?array $updatingPlugins = null): array
     {
         if ($before === null || $after === null) {
             return [];
@@ -55,7 +59,7 @@ final class PhpErrorDiff
                 continue;
             }
 
-            if (in_array($type, ['warning', 'notice'], true) && $old === null && self::fromUpdatedCode($e, $action, $target)) {
+            if (in_array($type, ['warning', 'notice'], true) && $old === null && self::fromUpdatedCode($e, $action, $target, $updatingPlugins)) {
                 self::bump($groups, 'new_warning', $type, $e['plugin'] ?? null);
             }
         }
@@ -63,7 +67,7 @@ final class PhpErrorDiff
         return array_map(fn ($g) => self::finding($g['rule'], $g['what'], $g['plugin'], $g['n']), array_values($groups));
     }
 
-    private static function fromUpdatedCode(array $e, string $action, ?string $target): bool
+    private static function fromUpdatedCode(array $e, string $action, ?string $target, ?array $updatingPlugins): bool
     {
         $file = str_replace('\\', '/', (string) ($e['file'] ?? ''));
         $plugin = $e['plugin'] ?? null;
@@ -71,7 +75,7 @@ final class PhpErrorDiff
         return match ($action) {
             'plugin' => $target !== null && ($plugin === $target || str_contains($file, "/plugins/{$target}/")),
             'theme' => $target !== null && str_contains($file, "/themes/{$target}/"),
-            'plugins_all' => $plugin !== null,
+            'plugins_all' => $plugin !== null && is_array($updatingPlugins) && in_array($plugin, $updatingPlugins, true),
             default => false, // core: only fatal errors count
         };
     }

@@ -106,6 +106,24 @@ test('a check from another project is not found', function () {
     $this->actingAs($this->admin)->postJson("/api/v1/projects/{$other->id}/update-checks/{$id}/finish")->assertNotFound();
 });
 
+test('running checks older than 30 minutes are closed when the history is read', function () {
+    $old = UpdateCheck::create(['project_id' => $this->p->id, 'trigger' => 'app', 'action' => 'core', 'status' => 'running', 'started_at' => now()->subMinutes(31)]);
+    $fresh = UpdateCheck::create(['project_id' => $this->p->id, 'trigger' => 'app', 'action' => 'core', 'status' => 'running', 'started_at' => now()->subMinutes(5)]);
+
+    $this->actingAs($this->manager)->getJson($this->url)->assertOk();
+
+    expect($old->fresh()->status)->toBe('failed')
+        ->and($old->fresh()->reason)->toContain('not finished')
+        ->and($fresh->fresh()->status)->toBe('running');
+});
+
+test('stop_waiting is passed to the service', function () {
+    $id = $this->actingAs($this->manager)->postJson($this->url, ['action' => 'plugins_all'])->json('data.id');
+
+    $this->actingAs($this->manager)->postJson("{$this->url}/{$id}/finish", ['stop_waiting' => true])
+        ->assertOk()->assertJsonPath('data.status', 'ok')->assertJsonPath('data.waiting', false);
+});
+
 test('history lists the latest 20, newest first', function () {
     foreach (range(1, 25) as $i) {
         UpdateCheck::create(['project_id' => $this->p->id, 'trigger' => 'app', 'action' => 'plugins_all', 'status' => 'ok'])

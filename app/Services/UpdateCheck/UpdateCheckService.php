@@ -33,8 +33,10 @@ class UpdateCheckService
     public const ACTIVITY_WAIT = 90;
     /** Fixed wait for updates that log no "finished" entry (one plugin, a theme). */
     public const FIXED_WAIT = 30;
-    /** An empty answer after this long is a timeout, not a quick failure. */
-    public const SLOW_UPDATE_SECONDS = 100;
+    /** An empty answer after this long may be a gateway timeout while the plugin keeps working; quicker ones are real failures. */
+    public const SLOW_UPDATE_SECONDS = 20;
+    /** Timeout for the check's own calls to the LSM plugin (errors, activity, pending updates). */
+    public const PLUGIN_TIMEOUT = 10;
     /** When no update result was ever recorded: assume the update ran until started_at + this. */
     public const NO_REPORT_GRACE = 150;
 
@@ -87,7 +89,13 @@ class UpdateCheckService
         $check->update(['update_result' => $summary]);
     }
 
-    public function finish(UpdateCheck $check, bool $again = false): UpdateCheck
+    /**
+     * @param  bool  $again        "Check again": rerun the after step on any record; PHP errors count
+     *                             only when they happen during this pass
+     * @param  bool  $stopWaiting  stop waiting for the update to report back and check now
+     *                             (PHP errors still compared with the state before the update)
+     */
+    public function finish(UpdateCheck $check, bool $again = false, bool $stopWaiting = false): UpdateCheck
     {
         $check->refresh();
         if (! $again && ! $check->isRunning()) {
@@ -107,7 +115,7 @@ class UpdateCheckService
             $notReported = $result === null || ($result['answered'] ?? false) === false;
             $mayStillRun = $result === null || (float) ($result['seconds'] ?? 0) >= self::SLOW_UPDATE_SECONDS;
 
-            if ($notReported && $mayStillRun && ! $again) {
+            if ($notReported && $mayStillRun && ! $again && ! $stopWaiting) {
                 $finished = false;
                 if (isset(self::ACTIVITY_ACTIONS[$check->action])) {
                     $entry = $this->newActivityEntry($check);
@@ -146,7 +154,9 @@ class UpdateCheckService
                 $after = $this->refetch($project, $after, $retry);
                 // The retry's own page loads can log errors again: read the list after them,
                 // so a later "Check again" compares with what the site really had.
-                $after['php_errors'] = $this->phpErrors($project);
+                if (($after['pages']['/']['status'] ?? null) !== null) {
+                    $after['php_errors'] = $this->phpErrors($project);
+                }
                 $findings = $this->judge($check, $after, $phpBaseline);
             }
 
@@ -190,7 +200,7 @@ class UpdateCheckService
             $check = $this->finish($check);
         }
         if ($check->isRunning()) {
-            $check = $this->finish($check, again: true); // stop waiting: check what the site looks like now
+            $check = $this->finish($check, stopWaiting: true); // check what the site looks like now
         }
 
         return ['check' => $check, 'result' => $result];
@@ -247,17 +257,24 @@ class UpdateCheckService
             }
         }
 
+        // When the homepage gives no answer the plugin's REST API won't either:
+        // don't spend more time-outs on it.
+        $answered = ($probes['/'] ?? null)?->status !== null;
+
         $snapshot = [
             'pages' => $pages,
             'login' => $probes['login']->toArray(),
             'admin' => $probes['admin']->toArray(),
-            'php_errors' => $this->phpErrors($project),
+            'php_errors' => $answered ? $this->phpErrors($project) : null,
             'activity_marker' => null,
-            'complete' => ($probes['/'] ?? null)?->status !== null,
+            'complete' => $answered,
         ];
 
-        if ($withActivity && isset(self::ACTIVITY_ACTIONS[$action])) {
+        if ($withActivity && $answered && isset(self::ACTIVITY_ACTIONS[$action])) {
             $snapshot['activity_marker'] = $this->activityMarker($project, self::ACTIVITY_ACTIONS[$action]);
+        }
+        if ($withActivity && $answered && $action === 'plugins_all') {
+            $snapshot['updating_plugins'] = $this->updatingPlugins($project);
         }
 
         return $snapshot;
@@ -266,9 +283,25 @@ class UpdateCheckService
     private function phpErrors(Project $project): ?array
     {
         $lsm = LsmService::for($project);
-        $errors = $lsm->isConfigured() ? $lsm->getPhpErrors() : null;
+        $errors = $lsm->isConfigured() ? $lsm->getPhpErrors([], self::PLUGIN_TIMEOUT) : null;
 
         return PhpErrorDiff::snapshot(is_array($errors) && array_is_list($errors) ? $errors : null);
+    }
+
+    /**
+     * Slugs of the plugins with a pending update, i.e. the ones "update all" is about to update.
+     *
+     * @return array<int, string>|null  null when the plugin didn't answer
+     */
+    private function updatingPlugins(Project $project): ?array
+    {
+        $lsm = LsmService::for($project);
+        $updates = $lsm->isConfigured() ? $lsm->getAvailableUpdates(self::PLUGIN_TIMEOUT) : null;
+        if (! is_array($updates) || ! isset($updates['plugins']) || ! is_array($updates['plugins'])) {
+            return null;
+        }
+
+        return array_values(array_filter(array_map(fn ($p) => is_array($p) ? ($p['slug'] ?? null) : null, $updates['plugins'])));
     }
 
     private function refetch(Project $project, array $after, array $targets): array
@@ -291,7 +324,7 @@ class UpdateCheckService
     {
         return array_merge(
             UpdateCheckRules::compare($check->before, $after),
-            PhpErrorDiff::findings($phpBaseline, $after['php_errors'] ?? null, $check->action, $check->target)
+            PhpErrorDiff::findings($phpBaseline, $after['php_errors'] ?? null, $check->action, $check->target, $check->before['updating_plugins'] ?? null)
         );
     }
 
@@ -327,7 +360,7 @@ class UpdateCheckService
     private function activityEntries(Project $project, string $activity): ?array
     {
         $lsm = LsmService::for($project);
-        $res = $lsm->isConfigured() ? $lsm->getActivity(5, $activity) : null;
+        $res = $lsm->isConfigured() ? $lsm->getActivity(5, $activity, self::PLUGIN_TIMEOUT) : null;
         if (! is_array($res) || ! isset($res['activity']) || ! is_array($res['activity'])) {
             return null;
         }

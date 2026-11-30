@@ -117,6 +117,18 @@ test('bulk lists a broken project under failed', function () {
         ->assertSee("{$this->p->name}: site check BROKEN");
 });
 
+test('bulk skips the site check for projects that are not connected', function () {
+    $state = [];
+    fakeMcpSite($state);
+    $offline = \App\Models\Project::factory()->create(['url' => 'https://offline.example.com', 'health_check_secret' => null]);
+    $admin = actingWithScopes(User::factory()->create(['role' => 'admin']), ['mcp:wp-destructive']);
+
+    LsmServer::actingAs($admin)->tool(BulkWpActionTool::class, ['action' => 'update-plugins', 'mode' => 'specific', 'project_ids' => [$offline->id]])
+        ->assertOk();
+
+    expect(UpdateCheck::count())->toBe(0);
+});
+
 test('bulk clear-cache runs no site check', function () {
     Http::fake(['*' => Http::response(['success' => true, 'data' => []])]);
     $admin = actingWithScopes(User::factory()->create(['role' => 'admin']), ['mcp:wp-destructive']);

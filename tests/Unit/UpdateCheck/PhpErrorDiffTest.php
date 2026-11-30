@@ -63,11 +63,13 @@ test('a new warning counts only from the plugin that was updated', function () {
         ->and($f[0]['text'])->toContain('imagify');
 });
 
-test('update all counts new warnings from any plugin, but not from core files', function () {
+test('update all counts new warnings only from plugins that had an update', function () {
     $a = ['w1' => ['type' => 'warning', 'count' => 1, 'plugin' => 'yoast', 'file' => '/wp-content/plugins/yoast/x.php'],
-          'w2' => ['type' => 'warning', 'count' => 1, 'plugin' => null, 'file' => '/wp-includes/x.php']];
+          'w2' => ['type' => 'warning', 'count' => 1, 'plugin' => 'other', 'file' => '/wp-content/plugins/other/x.php'],
+          'w3' => ['type' => 'warning', 'count' => 1, 'plugin' => null, 'file' => '/wp-includes/x.php']];
 
-    expect(PhpErrorDiff::findings([], $a, 'plugins_all', null))->toHaveCount(1);
+    expect(PhpErrorDiff::findings([], $a, 'plugins_all', null, ['yoast']))->toHaveCount(1);
+    expect(PhpErrorDiff::findings([], $a, 'plugins_all', null, null))->toBe([]); // list unknown: warnings don't count
 });
 
 test('theme updates match warnings by theme folder; core ignores warnings', function () {

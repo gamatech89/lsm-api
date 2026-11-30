@@ -103,6 +103,9 @@ class BulkWpActionTool extends Tool
                         $result = $lsmService->disableMaintenance();
                         break;
                     case 'update-plugins':
+                        if (!$lsmService->isConfigured()) {
+                            break; // not connected: nothing to update, no point checking the site
+                        }
                         // MS1: before/after site check per project.
                         ['check' => $check, 'result' => $result] = app(UpdateCheckService::class)
                             ->around($project, $user, 'ai', 'plugins_all', null, fn () => $lsmService->updatePlugins());
