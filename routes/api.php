@@ -191,6 +191,17 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
         Route::get('/projects/{project}/uptime-stats', [V1\ProjectController::class, 'uptimeStats'])
             ->name('projects.uptime-stats');
 
+        // Site checks around updates (MS1): before step, after step, history, key pages
+        Route::get('/projects/{project}/update-checks', [V1\UpdateCheckController::class, 'index'])
+            ->name('projects.update-checks.index');
+        Route::post('/projects/{project}/update-checks', [V1\UpdateCheckController::class, 'store'])
+            ->name('projects.update-checks.store');
+        Route::post('/projects/{project}/update-checks/{updateCheck}/finish', [V1\UpdateCheckController::class, 'finish'])
+            ->scopeBindings()
+            ->name('projects.update-checks.finish');
+        Route::put('/projects/{project}/check-pages', [V1\UpdateCheckController::class, 'updateCheckPages'])
+            ->name('projects.check-pages');
+
         // GDPR Audit
         Route::post('/projects/{project}/gdpr-audit', [\App\Http\Controllers\GdprAuditController::class, 'runAudit'])
             ->name('projects.gdpr-audit.run');
