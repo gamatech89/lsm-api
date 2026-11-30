@@ -16,6 +16,7 @@ use App\Notifications\ProjectAssignedNotification;
 use App\Notifications\ProjectStatusChangedNotification;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use App\Support\LsmPluginVersion;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Http;
 
@@ -459,6 +460,9 @@ class ProjectController extends Controller
                     $updateData['wp_version'] = $healthData['wordpress']['version'] ?? null;
                     $updateData['php_version'] = $healthData['php']['version'] ?? null;
                     $updateData['outdated_plugins_count'] = $healthData['plugins']['outdated_count'] ?? 0;
+                    if ($lsmVersion = LsmPluginVersion::fromHealth($healthData)) {
+                        $updateData['lsm_plugin_version'] = $lsmVersion;
+                    }
                     $updateData['ssl_status'] = $sslInfo['status'];
                     $updateData['ssl_expires_at'] = $sslInfo['expires_at'] ?? null;
                     $updateData['health_status'] = $this->determineHealthStatus($healthData);

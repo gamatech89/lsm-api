@@ -55,6 +55,7 @@ class ProjectResource extends JsonResource
             'domain_registrar' => $this->domain_registrar,
             'wp_version' => $this->wp_version,
             'php_version' => $this->php_version,
+            'lsm_plugin_version' => $this->lsm_plugin_version,
             'outdated_plugins_count' => $this->outdated_plugins_count,
             'uptime_monitoring_enabled' => (bool) ($this->uptime_monitoring_enabled ?? true),
 
