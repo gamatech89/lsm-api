@@ -1,0 +1,359 @@
+<?php
+
+namespace App\Services\UpdateCheck;
+
+use App\Models\Project;
+use App\Models\UpdateCheck;
+use App\Models\User;
+use App\Services\LsmService;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Sleep;
+
+/**
+ * The site check around an update (MS1 group 1).
+ *
+ *  start()              before step: snapshot of the key pages, login, admin, PHP errors
+ *  recordUpdateResult() the plugin's answer to the update, stored by the API itself
+ *  finish()             after step: waits while the update hasn't reported back,
+ *                       then snapshot, compare, one retry, verdict
+ *  around()             all three in one process (AI tools, later automatic updates)
+ *
+ * The web app calls start / update / finish as separate short requests and calls
+ * finish again every 10 s while the record says it is waiting.
+ */
+class UpdateCheckService
+{
+    public const FIRST_TIMEOUT = 15;
+    public const RETRY_TIMEOUT = 45;
+    public const RETRY_WAIT = 10;
+    public const POLL_WAIT = 10;
+    public const MAX_FINISH_CALLS = 12;
+
+    /** Wait for the plugin's "finished" activity entry (update all, core). */
+    public const ACTIVITY_WAIT = 90;
+    /** Fixed wait for updates that log no "finished" entry (one plugin, a theme). */
+    public const FIXED_WAIT = 30;
+    /** An empty answer after this long is a timeout, not a quick failure. */
+    public const SLOW_UPDATE_SECONDS = 100;
+    /** When no update result was ever recorded: assume the update ran until started_at + this. */
+    public const NO_REPORT_GRACE = 150;
+
+    private const ACTIVITY_ACTIONS = ['plugins_all' => 'plugins_updated', 'core' => 'core_updated'];
+    private const RESULT_KEYS = ['success', 'message', 'updated', 'failed', 'skipped', 'reactivated', 'locked', 'health_after', 'new_version', 'version'];
+    private const ACTIVITY_KEYS = ['updated', 'failed', 'skipped', 'reactivated', 'health_after', 'version'];
+
+    public function __construct(private readonly PageProbe $probe) {}
+
+    public function start(Project $project, ?User $user, string $trigger, string $action, ?string $target): UpdateCheck
+    {
+        $check = UpdateCheck::create([
+            'project_id' => $project->id,
+            'user_id' => $user?->id,
+            'trigger' => $trigger,
+            'action' => $action,
+            'target' => $target,
+            'status' => UpdateCheck::STATUS_RUNNING,
+            'notes' => [],
+            'started_at' => now(),
+        ]);
+
+        try {
+            $before = $this->snapshot($project, $action, $this->pathsFor($project), self::FIRST_TIMEOUT, true);
+            $check->update([
+                'before' => $before,
+                'notes' => $before['complete'] ? [] : ['no_baseline'],
+            ]);
+        } catch (\Throwable $e) {
+            report($e);
+            $check->update(['before' => null, 'notes' => ['no_baseline']]);
+        }
+
+        return $check;
+    }
+
+    public function recordUpdateResult(UpdateCheck $check, ?array $result, float $seconds): void
+    {
+        $summary = [
+            'answered' => $result !== null,
+            'seconds' => round($seconds, 1),
+            'recorded_at' => now()->toIso8601String(),
+        ];
+        foreach (self::RESULT_KEYS as $key) {
+            if (is_array($result) && array_key_exists($key, $result)) {
+                $summary[$key] = is_array($result[$key]) ? array_slice($result[$key], 0, 30) : $result[$key];
+            }
+        }
+
+        $check->update(['update_result' => $summary]);
+    }
+
+    public function finish(UpdateCheck $check, bool $again = false): UpdateCheck
+    {
+        $check->refresh();
+        if (! $again && ! $check->isRunning()) {
+            return $check;
+        }
+
+        try {
+            $result = $check->update_result;
+
+            if (! $again && ! empty($result['locked'])) {
+                return $this->close($check, UpdateCheck::STATUS_FAILED, null, [], $this->withoutNote($check->notes, 'waiting_for_update'),
+                    'Another update was already running on the site; nothing was updated.');
+            }
+
+            // No answer from the update at all → note it. Only a missing result or a slow
+            // empty one (a timeout: the plugin may still be working) is worth waiting for.
+            $notReported = $result === null || ($result['answered'] ?? false) === false;
+            $mayStillRun = $result === null || (float) ($result['seconds'] ?? 0) >= self::SLOW_UPDATE_SECONDS;
+
+            if ($notReported && $mayStillRun && ! $again) {
+                $finished = false;
+                if (isset(self::ACTIVITY_ACTIONS[$check->action])) {
+                    $entry = $this->newActivityEntry($check);
+                    if ($entry !== null) {
+                        $result = ($result ?? ['answered' => false]) + [];
+                        $result['from_activity'] = array_intersect_key($entry['context'] ?? [], array_flip(self::ACTIVITY_KEYS));
+                        $check->update_result = $result;
+                        $finished = true;
+                    }
+                }
+
+                if (! $finished && now()->lessThan($this->deadline($check))) {
+                    $check->update(['notes' => $this->withNote($check->notes, 'waiting_for_update')]);
+
+                    return $check;
+                }
+            }
+
+            $project = $check->project;
+            $paths = array_map('strval', array_keys($check->before['pages'] ?? [])) ?: $this->pathsFor($project, false);
+
+            $after = $this->snapshot($project, $check->action, $paths, self::FIRST_TIMEOUT, false);
+            $findings = $this->judge($check, $after);
+
+            $retry = UpdateCheckRules::brokenTargets($findings);
+            if ($retry !== []) {
+                Sleep::for(self::RETRY_WAIT)->seconds();
+                $after = $this->refetch($project, $after, $retry);
+                $findings = $this->judge($check, $after);
+            }
+
+            $notes = $this->withoutNote($check->notes, 'waiting_for_update');
+            if ($notReported) {
+                $notes = $this->withNote($notes, 'update_not_reported');
+            }
+
+            $status = UpdateCheckRules::verdict($findings, $after);
+            $reason = $status === 'failed' ? 'The site blocks the checker on every page, so nothing could be checked.' : null;
+
+            return $this->close($check, $status, $after, $findings, $notes, $reason);
+        } catch (\Throwable $e) {
+            report($e);
+
+            return $this->close($check, UpdateCheck::STATUS_FAILED, $check->after, $check->findings ?? [], $this->withoutNote($check->notes, 'waiting_for_update'),
+                'Check could not run: ' . mb_substr($e->getMessage(), 0, 200));
+        }
+    }
+
+    /**
+     * @return array{check: UpdateCheck, result: ?array}
+     */
+    public function around(Project $project, ?User $user, string $trigger, string $action, ?string $target, callable $update): array
+    {
+        $check = $this->start($project, $user, $trigger, $action, $target);
+
+        $t0 = now();
+        try {
+            $result = $update();
+            $result = is_array($result) ? $result : null;
+        } catch (\Throwable $e) {
+            report($e);
+            $result = null;
+        }
+        $this->recordUpdateResult($check, $result, self::secondsSince($t0));
+
+        $check = $this->finish($check);
+        for ($i = 1; $check->isRunning() && $i < self::MAX_FINISH_CALLS; $i++) {
+            Sleep::for(self::POLL_WAIT)->seconds();
+            $check = $this->finish($check);
+        }
+        if ($check->isRunning()) {
+            $check = $this->finish($check, again: true); // stop waiting: check what the site looks like now
+        }
+
+        return ['check' => $check, 'result' => $result];
+    }
+
+    public static function secondsSince(Carbon $t0): float
+    {
+        return max(0.0, (now()->getPreciseTimestamp(3) - $t0->getPreciseTimestamp(3)) / 1000);
+    }
+
+    // ---------------------------------------------------------------------
+
+    /**
+     * Key page paths: the project's saved list, or (on a before step) null = pick them now.
+     *
+     * @return array<int, string>|null
+     */
+    private function pathsFor(Project $project, bool $mayPick = true): ?array
+    {
+        $paths = $project->check_pages;
+        if (is_array($paths) && $paths !== []) {
+            return array_values(array_map('strval', $paths));
+        }
+
+        return $mayPick ? null : ['/'];
+    }
+
+    /**
+     * @param  array<int, string>|null  $paths  null = pick from the homepage and save
+     */
+    private function snapshot(Project $project, string $action, ?array $paths, int $timeout, bool $withActivity): array
+    {
+        $pick = $paths === null;
+        $targets = CheckTargets::for($project, $pick ? ['/'] : $paths);
+        $probes = $this->probe->fetch($targets, $timeout);
+
+        if ($pick) {
+            $home = $probes['/'];
+            if ($home->status !== null && $home->status >= 200 && $home->status < 300 && ($home->body ?? '') !== '') {
+                $picked = PagePicker::pick($home->body, CheckTargets::baseUrl((string) $project->url));
+                $project->forceFill(['check_pages' => $picked])->save();
+                $extra = array_diff($picked, ['/']);
+                if ($extra !== []) {
+                    $more = $this->probe->fetch(array_intersect_key(CheckTargets::for($project, array_values($extra)), array_flip($extra)), $timeout);
+                    $probes = array_merge(['/' => $probes['/']], $more, ['login' => $probes['login'], 'admin' => $probes['admin']]);
+                }
+            }
+        }
+
+        $pages = [];
+        foreach ($probes as $key => $probe) {
+            if ($key !== 'login' && $key !== 'admin') {
+                $pages[$key] = $probe->toArray();
+            }
+        }
+
+        $lsm = LsmService::for($project);
+        $errors = $lsm->isConfigured() ? $lsm->getPhpErrors() : null;
+
+        $snapshot = [
+            'pages' => $pages,
+            'login' => $probes['login']->toArray(),
+            'admin' => $probes['admin']->toArray(),
+            'php_errors' => PhpErrorDiff::snapshot(is_array($errors) && array_is_list($errors) ? $errors : null),
+            'activity_marker' => null,
+            'complete' => ($probes['/'] ?? null)?->status !== null,
+        ];
+
+        if ($withActivity && isset(self::ACTIVITY_ACTIONS[$action])) {
+            $snapshot['activity_marker'] = $this->activityMarker($project, self::ACTIVITY_ACTIONS[$action]);
+        }
+
+        return $snapshot;
+    }
+
+    private function refetch(Project $project, array $after, array $targets): array
+    {
+        $all = CheckTargets::for($project, array_map('strval', array_keys($after['pages'])));
+        $again = $this->probe->fetch(array_intersect_key($all, array_flip($targets)), self::RETRY_TIMEOUT);
+
+        foreach ($again as $key => $probe) {
+            if ($key === 'login' || $key === 'admin') {
+                $after[$key] = $probe->toArray();
+            } else {
+                $after['pages'][$key] = $probe->toArray();
+            }
+        }
+
+        return $after;
+    }
+
+    private function judge(UpdateCheck $check, array $after): array
+    {
+        $before = $check->before;
+
+        return array_merge(
+            UpdateCheckRules::compare($before, $after),
+            PhpErrorDiff::findings($before['php_errors'] ?? null, $after['php_errors'] ?? null, $check->action, $check->target)
+        );
+    }
+
+    /**
+     * Newest timestamp of the plugin's "finished" entries; '' when there are none,
+     * null when the log couldn't be read (then no entry can be trusted as new).
+     */
+    private function activityMarker(Project $project, string $activity): ?string
+    {
+        $entries = $this->activityEntries($project, $activity);
+        if ($entries === null) {
+            return null;
+        }
+
+        return (string) collect($entries)->pluck('timestamp')->filter()->max();
+    }
+
+    private function newActivityEntry(UpdateCheck $check): ?array
+    {
+        $marker = $check->before['activity_marker'] ?? null;
+        if ($marker === null) {
+            return null;
+        }
+
+        $entries = $this->activityEntries($check->project, self::ACTIVITY_ACTIONS[$check->action]) ?? [];
+
+        return collect($entries)
+            ->filter(fn ($e) => isset($e['timestamp']) && strcmp((string) $e['timestamp'], $marker) > 0)
+            ->sortByDesc('timestamp')
+            ->first();
+    }
+
+    private function activityEntries(Project $project, string $activity): ?array
+    {
+        $lsm = LsmService::for($project);
+        $res = $lsm->isConfigured() ? $lsm->getActivity(5, $activity) : null;
+        if (! is_array($res) || ! isset($res['activity']) || ! is_array($res['activity'])) {
+            return null;
+        }
+
+        return array_values(array_filter($res['activity'], fn ($e) => is_array($e) && ($e['action'] ?? $activity) === $activity));
+    }
+
+    private function deadline(UpdateCheck $check): Carbon
+    {
+        $recorded = $check->update_result['recorded_at'] ?? null;
+        $base = $recorded !== null
+            ? Carbon::parse($recorded)
+            : Carbon::parse($check->started_at)->addSeconds(self::NO_REPORT_GRACE);
+
+        return $base->addSeconds(isset(self::ACTIVITY_ACTIONS[$check->action]) ? self::ACTIVITY_WAIT : self::FIXED_WAIT);
+    }
+
+    private function close(UpdateCheck $check, string $status, ?array $after, array $findings, array $notes, ?string $reason): UpdateCheck
+    {
+        $check->fill([
+            'status' => $status,
+            'after' => $after,
+            'findings' => $findings,
+            'notes' => array_values($notes),
+            'reason' => $reason,
+            'finished_at' => now(),
+        ])->save();
+
+        return $check;
+    }
+
+    private function withNote(?array $notes, string $note): array
+    {
+        $notes = $notes ?? [];
+
+        return in_array($note, $notes, true) ? $notes : [...$notes, $note];
+    }
+
+    private function withoutNote(?array $notes, string $note): array
+    {
+        return array_values(array_filter($notes ?? [], fn ($n) => $n !== $note));
+    }
+}
