@@ -5,8 +5,10 @@ namespace App\Services\UpdateCheck;
 use App\Models\Project;
 use App\Models\UpdateCheck;
 use App\Models\User;
+use App\Notifications\UpdateCheckBrokenNotification;
 use App\Services\LsmService;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Sleep;
 
 /**
@@ -101,6 +103,9 @@ class UpdateCheckService
         if (! $again && ! $check->isRunning()) {
             return $check;
         }
+        // "Check again" is for a finished check. On one still running (someone else's update,
+        // seen from another browser) it must not end the check before the update is done.
+        $again = $again && ! $check->isRunning();
 
         try {
             $result = $check->update_result;
@@ -380,6 +385,8 @@ class UpdateCheckService
 
     private function close(UpdateCheck $check, string $status, ?array $after, array $findings, array $notes, ?string $reason): UpdateCheck
     {
+        $wasBroken = $check->getOriginal('status') === UpdateCheck::STATUS_BROKEN;
+
         $check->fill([
             'status' => $status,
             'after' => $after,
@@ -389,7 +396,29 @@ class UpdateCheckService
             'finished_at' => now(),
         ])->save();
 
+        if ($status === UpdateCheck::STATUS_BROKEN && ! $wasBroken) {
+            $this->alertTeam($check);
+        }
+
         return $check;
+    }
+
+    /**
+     * Tell the rest of the project team in the app; the person who ran the update sees the card.
+     * An alert must never break the check itself.
+     */
+    private function alertTeam(UpdateCheck $check): void
+    {
+        try {
+            $project = $check->project;
+            if (($project->notification_preferences['triggers']['update_broken']['enabled'] ?? true) === false) {
+                return;
+            }
+            $team = $project->notifiableTeamMembers()->reject(fn (User $u) => $u->id === $check->user_id);
+            Notification::send($team, new UpdateCheckBrokenNotification($check));
+        } catch (\Throwable $e) {
+            report($e);
+        }
     }
 
     private function withNote(?array $notes, string $note): array

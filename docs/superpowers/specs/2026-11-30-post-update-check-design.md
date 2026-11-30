@@ -28,7 +28,7 @@ undo (group 3), schedules (group 4) and alerts (group 5).
 - Screenshots and visual comparison (group 2).
 - Undo, and updating plugins one by one (group 3). This group does keep the check callable for a single update.
 - Schedules and automatic updates (group 4).
-- Alert emails and reports (group 5). Here the result is shown to whoever started the update and stored.
+- Alert emails and reports (group 5). Here everyone on the project sees the latest result on the Plugins, Themes or Core tab (it updates live while a check runs), and a "broken" result sends an in-app alert to the project team (admins, managers, developers), except the person who ran the update. Added 30 Nov at the user's request: "we need to see all other persons". A project can switch the alert off (`notification_preferences.triggers.update_broken.enabled = false`).
 
 ## Anti-goals (a failure even if it "works")
 

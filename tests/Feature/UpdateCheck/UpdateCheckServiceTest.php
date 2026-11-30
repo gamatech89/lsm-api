@@ -411,3 +411,86 @@ test('around treats an exception from the update as no result', function () {
 
     expect($out['result'])->toBeNull()->and($out['check']->update_result['answered'])->toBeFalse();
 });
+
+test('a broken check alerts the project team in the app, except the person who ran the update', function () {
+    \Illuminate\Support\Facades\Notification::fake();
+    $manager = User::factory()->create(['role' => 'manager']);
+    $developer = User::factory()->create(['role' => 'developer']);
+    $this->p->managers()->attach($manager->id);
+    $this->p->developers()->attach($developer->id);
+    $state = ['pages' => ['/' => [[200, SVC_HOME], [500, SVC_ERROR]]]];
+    fakeWordPress($state);
+
+    $c = $this->svc->start($this->p, $this->user, 'app', 'plugins_all', null);
+    $this->svc->recordUpdateResult($c, ['success' => true, 'updated' => ['imagify']], 5.0);
+    expect($this->svc->finish($c)->status)->toBe('broken');
+
+    \Illuminate\Support\Facades\Notification::assertSentTo([$manager, $developer], \App\Notifications\UpdateCheckBrokenNotification::class,
+        function ($n, $channels, $notifiable) use ($c) {
+            $data = $n->toArray($notifiable);
+
+            return $channels === ['database']
+                && $data['type'] === 'update_check_broken'
+                && $data['project_id'] === $this->p->id
+                && $data['check_id'] === $c->id
+                && $data['url'] === "/projects/{$this->p->id}?section=plugins"
+                && str_contains($data['message'], $this->p->name)
+                && str_contains($data['message'], 'Update all plugins');
+        });
+    \Illuminate\Support\Facades\Notification::assertNotSentTo($this->user, \App\Notifications\UpdateCheckBrokenNotification::class);
+});
+
+test('an OK check alerts nobody', function () {
+    \Illuminate\Support\Facades\Notification::fake();
+    $manager = User::factory()->create(['role' => 'manager']);
+    $this->p->managers()->attach($manager->id);
+    $state = [];
+    fakeWordPress($state);
+
+    $c = $this->svc->start($this->p, $this->user, 'app', 'plugin', 'imagify');
+    $this->svc->recordUpdateResult($c, ['success' => true], 5.0);
+    expect($this->svc->finish($c)->status)->toBe('ok');
+
+    \Illuminate\Support\Facades\Notification::assertNothingSent();
+});
+
+test('check again on a site that is still broken does not alert the team a second time', function () {
+    \Illuminate\Support\Facades\Notification::fake();
+    $manager = User::factory()->create(['role' => 'manager']);
+    $this->p->managers()->attach($manager->id);
+    $state = ['pages' => ['/' => [[200, SVC_HOME], [500, SVC_ERROR]]]];
+    fakeWordPress($state);
+
+    $c = $this->svc->start($this->p, $this->user, 'app', 'theme', 'astra');
+    $this->svc->recordUpdateResult($c, ['success' => true], 5.0);
+    expect($this->svc->finish($c)->status)->toBe('broken');
+    expect($this->svc->finish($c->fresh(), again: true)->status)->toBe('broken');
+
+    \Illuminate\Support\Facades\Notification::assertSentToTimes($manager, \App\Notifications\UpdateCheckBrokenNotification::class, 1);
+});
+
+test('the team alert can be switched off per project', function () {
+    \Illuminate\Support\Facades\Notification::fake();
+    $manager = User::factory()->create(['role' => 'manager']);
+    $this->p->managers()->attach($manager->id);
+    $this->p->forceFill(['notification_preferences' => ['triggers' => ['update_broken' => ['enabled' => false]]]])->save();
+    $state = ['pages' => ['/' => [[200, SVC_HOME], [500, SVC_ERROR]]]];
+    fakeWordPress($state);
+
+    $c = $this->svc->start($this->p, $this->user, 'app', 'core', null);
+    $this->svc->recordUpdateResult($c, ['success' => true], 5.0);
+    expect($this->svc->finish($c)->status)->toBe('broken');
+
+    \Illuminate\Support\Facades\Notification::assertNothingSent();
+});
+
+test('check again on a check that is still running acts like a normal finish and keeps waiting for the update', function () {
+    $state = [];
+    fakeWordPress($state);
+    $c = $this->svc->start($this->p, $this->user, 'app', 'plugins_all', null); // the update has not reported back yet
+
+    $done = $this->svc->finish($c, again: true);
+
+    expect($done->status)->toBe('running')
+        ->and($done->notes)->toContain('waiting_for_update');
+});

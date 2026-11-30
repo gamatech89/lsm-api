@@ -50,8 +50,8 @@ beforeEach(function () {
 
 /**
  * Notification classes deliberately NOT in the dataset below, and why.
- * (Currently empty — every notification in app/Notifications/ has a 'mail' channel
- * and a toMail() that returns a MailMessage, so all 21 are covered.)
+ * Every other notification in app/Notifications/ has a 'mail' channel and a toMail()
+ * that returns a MailMessage.
  *
  * If a future notification is database-only (its via() never includes 'mail', or it
  * has no toMail()), add its short class name here with a one-line reason so the
@@ -59,7 +59,9 @@ beforeEach(function () {
  */
 function excludedNotifications(): array
 {
-    return [];
+    return [
+        'UpdateCheckBrokenNotification', // in-app only (MS1); the alert email comes with MS1 group 5
+    ];
 }
 
 /**
