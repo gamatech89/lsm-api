@@ -4,6 +4,7 @@ namespace App\Mcp\Tools;
 
 use App\Models\Project;
 use App\Services\LsmService;
+use App\Services\UpdateCheck\UpdateCheckService;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\Support\Facades\Auth;
 use Laravel\Mcp\Request;
@@ -89,6 +90,7 @@ class BulkWpActionTool extends Tool
             try {
                 $lsmService = LsmService::for($project);
                 $result = null;
+                $check = null;
 
                 switch ($action) {
                     case 'clear-cache':
@@ -101,7 +103,9 @@ class BulkWpActionTool extends Tool
                         $result = $lsmService->disableMaintenance();
                         break;
                     case 'update-plugins':
-                        $result = $lsmService->updatePlugins();
+                        // MS1: before/after site check per project.
+                        ['check' => $check, 'result' => $result] = app(UpdateCheckService::class)
+                            ->around($project, $user, 'ai', 'plugins_all', null, fn () => $lsmService->updatePlugins());
                         break;
                     default:
                         $results['failed'][] = "{$project->name}: Unknown action";
@@ -109,7 +113,10 @@ class BulkWpActionTool extends Tool
                 }
 
                 if ($result !== null) {
-                    $results['success'][] = $project->name;
+                    $results['success'][] = $check !== null ? "{$project->name} (check: {$check->status})" : $project->name;
+                    if ($check?->status === 'broken') {
+                        $results['failed'][] = "{$project->name}: site check BROKEN";
+                    }
                 } else {
                     $results['failed'][] = "{$project->name}: No response from plugin";
                 }

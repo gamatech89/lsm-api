@@ -4,6 +4,8 @@ namespace App\Mcp\Tools;
 
 use App\Models\Project;
 use App\Services\LsmService;
+use App\Services\UpdateCheck\UpdateCheckService;
+use App\Services\UpdateCheck\UpdateCheckSummary;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\Support\Facades\Auth;
 use Laravel\Mcp\Request;
@@ -52,7 +54,10 @@ class WpUpdateCoreTool extends Tool
 
         try {
             $lsmService = LsmService::for($project);
-            $result = $lsmService->updateCore();
+            // MS1: the same before/after site check the app runs, in one process.
+            ['check' => $check, 'result' => $result] = app(UpdateCheckService::class)
+                ->around($project, $user, 'ai', 'core', null, fn () => $lsmService->updateCore());
+            $siteCheck = "\n\n" . UpdateCheckSummary::markdown($check);
 
             if ($result !== null) {
                 $newVersion = $result['version'] ?? 'latest';
@@ -61,11 +66,11 @@ class WpUpdateCoreTool extends Tool
                     "**Project**: {$project->name}\n" .
                     "**URL**: {$project->url}\n" .
                     "**New Version**: {$newVersion}\n\n" .
-                    "WordPress core has been updated successfully."
+                    "WordPress core has been updated successfully." . $siteCheck
                 );
             }
 
-            return Response::error('Failed to update WordPress core: No response from plugin.');
+            return Response::error('Failed to update WordPress core: No response from plugin.' . $siteCheck);
         } catch (\Exception $e) {
             return Response::error('Failed to update WordPress core: ' . $e->getMessage());
         }
