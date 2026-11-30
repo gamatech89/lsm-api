@@ -49,6 +49,10 @@ function fakeWordPress(array &$state): void
         }
         $next = count($queue) > 1 ? array_shift($queue) : $queue[0];
 
+        if ($next !== 'down' && $next[0] >= 500 && isset($state['fatal_per_broken_load'])) {
+            $state['errors'][0]['count']++; // like the LSM plugin logging the fatal on every broken page load
+        }
+
         return $next === 'down' ? Http::failedConnection('cURL error 28: Operation timed out') : Http::response($next[1], $next[0]);
     });
 }
@@ -284,6 +288,22 @@ test('check again only counts PHP errors that are new since the last check', fun
     // still crashing: the count goes up again
     $state['errors'][0]['count'] = 4;
     expect($this->svc->finish($c->fresh(), again: true)->status)->toBe('warning');
+});
+
+test('the after step reads PHP errors again after its retry, so check again is clean once fixed', function () {
+    $state = ['errors' => [], 'pages' => ['/' => [[200, SVC_HOME], [500, SVC_ERROR], [500, SVC_ERROR], [200, SVC_HOME]]]];
+    fakeWordPress($state);
+    $c = $this->svc->start($this->p, null, 'app', 'plugin', 'imagify');
+    $this->svc->recordUpdateResult($c, ['success' => true], 5.0);
+    $state['errors'] = [['hash' => 'f1', 'type' => 'fatal', 'count' => 1, 'plugin_slug' => 'imagify', 'file' => '/wp-content/plugins/imagify/a.php']];
+    $state['fatal_per_broken_load'] = true;
+
+    $broken = $this->svc->finish($c);
+    expect($broken->status)->toBe('broken')
+        ->and($broken->after['php_errors']['f1']['count'])->toBe($state['errors'][0]['count']); // includes the retry's page load
+
+    unset($state['fatal_per_broken_load']); // fixed
+    expect($this->svc->finish($c->fresh(), again: true)->status)->toBe('ok');
 });
 
 test('around runs all three steps and returns check and result', function () {

@@ -42,24 +42,25 @@ final class PhpErrorDiff
             return [];
         }
 
-        $findings = [];
+        // One line per (rule, kind, plugin) with a count: a broken plugin often logs several entries.
+        $groups = [];
         foreach ($after as $hash => $e) {
             $old = $before[$hash] ?? null;
             $type = $e['type'] ?? '';
 
             if ($type === 'fatal') {
                 if ($old === null || (int) $e['count'] > (int) $old['count']) {
-                    $findings[] = self::finding('new_fatal', 'fatal error', $e['plugin'] ?? null);
+                    self::bump($groups, 'new_fatal', 'fatal error', $e['plugin'] ?? null);
                 }
                 continue;
             }
 
             if (in_array($type, ['warning', 'notice'], true) && $old === null && self::fromUpdatedCode($e, $action, $target)) {
-                $findings[] = self::finding('new_warning', $type, $e['plugin'] ?? null);
+                self::bump($groups, 'new_warning', $type, $e['plugin'] ?? null);
             }
         }
 
-        return $findings;
+        return array_map(fn ($g) => self::finding($g['rule'], $g['what'], $g['plugin'], $g['n']), array_values($groups));
     }
 
     private static function fromUpdatedCode(array $e, string $action, ?string $target): bool
@@ -75,9 +76,16 @@ final class PhpErrorDiff
         };
     }
 
-    private static function finding(string $rule, string $what, ?string $plugin): array
+    private static function bump(array &$groups, string $rule, string $what, ?string $plugin): void
     {
-        $text = "PHP errors: 1 new {$what}" . ($plugin !== null ? " in plugin \"{$plugin}\"" : '');
+        $key = $rule . '|' . $what . '|' . ($plugin ?? '');
+        $groups[$key] ??= ['rule' => $rule, 'what' => $what, 'plugin' => $plugin, 'n' => 0];
+        $groups[$key]['n']++;
+    }
+
+    private static function finding(string $rule, string $what, ?string $plugin, int $n = 1): array
+    {
+        $text = "PHP errors: {$n} new {$what}" . ($n > 1 ? 's' : '') . ($plugin !== null ? " in plugin \"{$plugin}\"" : '');
 
         return ['target' => 'php_errors', 'level' => 'warning', 'rule' => $rule, 'text' => $text];
     }

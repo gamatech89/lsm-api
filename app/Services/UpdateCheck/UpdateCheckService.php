@@ -143,6 +143,9 @@ class UpdateCheckService
             if ($retry !== []) {
                 Sleep::for(self::RETRY_WAIT)->seconds();
                 $after = $this->refetch($project, $after, $retry);
+                // The retry's own page loads can log errors again: read the list after them,
+                // so a later "Check again" compares with what the site really had.
+                $after['php_errors'] = $this->phpErrors($project);
                 $findings = $this->judge($check, $after, $phpBaseline);
             }
 
@@ -243,14 +246,11 @@ class UpdateCheckService
             }
         }
 
-        $lsm = LsmService::for($project);
-        $errors = $lsm->isConfigured() ? $lsm->getPhpErrors() : null;
-
         $snapshot = [
             'pages' => $pages,
             'login' => $probes['login']->toArray(),
             'admin' => $probes['admin']->toArray(),
-            'php_errors' => PhpErrorDiff::snapshot(is_array($errors) && array_is_list($errors) ? $errors : null),
+            'php_errors' => $this->phpErrors($project),
             'activity_marker' => null,
             'complete' => ($probes['/'] ?? null)?->status !== null,
         ];
@@ -260,6 +260,14 @@ class UpdateCheckService
         }
 
         return $snapshot;
+    }
+
+    private function phpErrors(Project $project): ?array
+    {
+        $lsm = LsmService::for($project);
+        $errors = $lsm->isConfigured() ? $lsm->getPhpErrors() : null;
+
+        return PhpErrorDiff::snapshot(is_array($errors) && array_is_list($errors) ? $errors : null);
     }
 
     private function refetch(Project $project, array $after, array $targets): array

@@ -30,6 +30,21 @@ test('a new fatal hash and a higher fatal count both count', function () {
         ->and($f[1]['text'])->toBe('PHP errors: 1 new fatal error');
 });
 
+test('several new errors from one plugin are one line with a count', function () {
+    $a = ['f1' => ['type' => 'fatal', 'count' => 1, 'plugin' => 'break-me', 'file' => 'a'],
+          'f2' => ['type' => 'fatal', 'count' => 1, 'plugin' => 'break-me', 'file' => 'b'],
+          'w1' => ['type' => 'warning', 'count' => 1, 'plugin' => 'break-me', 'file' => '/wp-content/plugins/break-me/x.php'],
+          'w2' => ['type' => 'notice', 'count' => 1, 'plugin' => 'break-me', 'file' => '/wp-content/plugins/break-me/y.php']];
+
+    $f = PhpErrorDiff::findings([], $a, 'plugin', 'break-me');
+
+    expect(collect($f)->pluck('text')->all())->toBe([
+        'PHP errors: 2 new fatal errors in plugin "break-me"',
+        'PHP errors: 1 new warning in plugin "break-me"',
+        'PHP errors: 1 new notice in plugin "break-me"',
+    ]);
+});
+
 test('an unchanged fatal gives nothing', function () {
     $b = ['f1' => ['type' => 'fatal', 'count' => 2, 'plugin' => 'imagify', 'file' => 'x']];
 
