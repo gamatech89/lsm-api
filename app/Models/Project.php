@@ -73,6 +73,7 @@ class Project extends Model
             'domain_alerts_enabled' => 'boolean',
             'notification_preferences' => 'array',
             'last_security_scan_at' => 'datetime',
+            'check_pages' => 'array',
         ];
     }
 
@@ -238,6 +239,14 @@ class Project extends Model
     /**
      * Get the credentials for the project.
      */
+    /**
+     * Site checks around updates (MS1).
+     */
+    public function updateChecks(): HasMany
+    {
+        return $this->hasMany(UpdateCheck::class);
+    }
+
     public function credentials(): HasMany
     {
         return $this->hasMany(Credential::class);
