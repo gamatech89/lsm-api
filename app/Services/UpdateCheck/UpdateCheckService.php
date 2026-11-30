@@ -129,14 +129,21 @@ class UpdateCheckService
             $project = $check->project;
             $paths = array_map('strval', array_keys($check->before['pages'] ?? [])) ?: $this->pathsFor($project, false);
 
+            // "Check again" asks "is it fine now?": PHP errors already reported by the last
+            // check don't count again (a count that keeps rising still does). Pages are
+            // always compared with the state before the update.
+            $phpBaseline = $again && isset($check->after['php_errors'])
+                ? $check->after['php_errors']
+                : ($check->before['php_errors'] ?? null);
+
             $after = $this->snapshot($project, $check->action, $paths, self::FIRST_TIMEOUT, false);
-            $findings = $this->judge($check, $after);
+            $findings = $this->judge($check, $after, $phpBaseline);
 
             $retry = UpdateCheckRules::brokenTargets($findings);
             if ($retry !== []) {
                 Sleep::for(self::RETRY_WAIT)->seconds();
                 $after = $this->refetch($project, $after, $retry);
-                $findings = $this->judge($check, $after);
+                $findings = $this->judge($check, $after, $phpBaseline);
             }
 
             $notes = $this->withoutNote($check->notes, 'waiting_for_update');
@@ -271,13 +278,11 @@ class UpdateCheckService
         return $after;
     }
 
-    private function judge(UpdateCheck $check, array $after): array
+    private function judge(UpdateCheck $check, array $after, ?array $phpBaseline): array
     {
-        $before = $check->before;
-
         return array_merge(
-            UpdateCheckRules::compare($before, $after),
-            PhpErrorDiff::findings($before['php_errors'] ?? null, $after['php_errors'] ?? null, $check->action, $check->target)
+            UpdateCheckRules::compare($check->before, $after),
+            PhpErrorDiff::findings($phpBaseline, $after['php_errors'] ?? null, $check->action, $check->target)
         );
     }
 

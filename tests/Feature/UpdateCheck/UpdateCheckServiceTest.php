@@ -270,6 +270,22 @@ test('finish on a finished record changes nothing; again reruns the after step',
     expect($this->svc->finish($c->fresh(), again: true)->status)->toBe('ok');
 });
 
+test('check again only counts PHP errors that are new since the last check', function () {
+    $state = ['errors' => []];
+    fakeWordPress($state);
+    $c = $this->svc->start($this->p, null, 'app', 'plugin', 'imagify');
+    $this->svc->recordUpdateResult($c, ['success' => true], 5.0);
+    $state['errors'] = [['hash' => 'f1', 'type' => 'fatal', 'count' => 1, 'plugin_slug' => 'imagify', 'file' => '/wp-content/plugins/imagify/a.php']];
+    expect($this->svc->finish($c)->status)->toBe('warning');
+
+    // fixed: the old fatal stays in the plugin's list but doesn't happen again
+    expect($this->svc->finish($c->fresh(), again: true)->status)->toBe('ok');
+
+    // still crashing: the count goes up again
+    $state['errors'][0]['count'] = 4;
+    expect($this->svc->finish($c->fresh(), again: true)->status)->toBe('warning');
+});
+
 test('around runs all three steps and returns check and result', function () {
     $state = [];
     fakeWordPress($state);
