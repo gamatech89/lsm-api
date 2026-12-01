@@ -2,6 +2,7 @@
 
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
+use App\Support\ScheduleTrail;
 use Illuminate\Support\Facades\Schedule;
 
 Artisan::command('inspire', function () {
@@ -19,23 +20,23 @@ Artisan::command('inspire', function () {
 |
 */
 
-Schedule::command('projects:health-check --deep')
+ScheduleTrail::track(Schedule::command('projects:health-check --deep')
     ->dailyAt('08:00')
     ->timezone('Europe/Berlin')
     ->withoutOverlapping(180)
-    ->runInBackground();
+    ->runInBackground(), 'deep-health-check-08', 'deep-health-check');
 
-Schedule::command('projects:health-check --deep')
+ScheduleTrail::track(Schedule::command('projects:health-check --deep')
     ->dailyAt('14:00')
     ->timezone('Europe/Berlin')
     ->withoutOverlapping(180)
-    ->runInBackground();
+    ->runInBackground(), 'deep-health-check-14', 'deep-health-check');
 
-Schedule::command('projects:health-check --deep')
+ScheduleTrail::track(Schedule::command('projects:health-check --deep')
     ->dailyAt('20:00')
     ->timezone('Europe/Berlin')
     ->withoutOverlapping(180)
-    ->runInBackground();
+    ->runInBackground(), 'deep-health-check-20', 'deep-health-check');
 
 /*
 |--------------------------------------------------------------------------
@@ -48,13 +49,13 @@ Schedule::command('projects:health-check --deep')
 |
 */
 
-Schedule::command('sites:check-ssl-expiry')
+ScheduleTrail::track(Schedule::command('sites:check-ssl-expiry')
     ->dailyAt('09:00')
     ->timezone('Europe/Berlin')
     ->withoutOverlapping(120)
     ->runInBackground()
     ->name('ssl-expiry-check')
-    ->onOneServer();
+    ->onOneServer(), 'ssl-expiry-check');
 
 /*
 |--------------------------------------------------------------------------
@@ -73,12 +74,12 @@ $uptimeInterval = \App\Models\Setting::getOrConfig('uptime.interval', 'uptime.ch
 $uptimeEnabled = \App\Models\Setting::getOrConfig('uptime.enabled', 'uptime.enabled') ?? true;
 
 if ($uptimeEnabled) {
-    Schedule::command('sites:check-uptime')
+    ScheduleTrail::track(Schedule::command('sites:check-uptime')
         ->cron("*/{$uptimeInterval} * * * *") // Every X minutes
         ->withoutOverlapping(max(1, (int) $uptimeInterval - 1))
         ->runInBackground()
         ->name('live-uptime-monitoring')
-        ->onOneServer();
+        ->onOneServer(), 'live-uptime-monitoring');
 }
 
 /*
@@ -157,13 +158,13 @@ Schedule::job(new \App\Jobs\SyncPhpErrorsJob())
 |
 */
 
-Schedule::command('projects:check-domains')
+ScheduleTrail::track(Schedule::command('projects:check-domains')
     ->weeklyOn(1, '05:00') // Monday at 5:00 AM
     ->timezone('Europe/Berlin')
     ->withoutOverlapping(180)
     ->runInBackground()
     ->name('domain-expiry-check')
-    ->onOneServer();
+    ->onOneServer(), 'domain-expiry-check');
 
 /*
 |--------------------------------------------------------------------------
@@ -175,13 +176,13 @@ Schedule::command('projects:check-domains')
 |
 */
 
-Schedule::command('security:scan --notify')
+ScheduleTrail::track(Schedule::command('security:scan --notify')
     ->weeklyOn(0, '03:00') // Sunday at 3:00 AM
     ->timezone('Europe/Berlin')
     ->withoutOverlapping(720)
     ->runInBackground()
     ->name('security-scan-weekly')
-    ->onOneServer();
+    ->onOneServer(), 'security-scan-weekly');
 
 /*
 |--------------------------------------------------------------------------
