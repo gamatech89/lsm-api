@@ -22,19 +22,19 @@ Artisan::command('inspire', function () {
 Schedule::command('projects:health-check --deep')
     ->dailyAt('08:00')
     ->timezone('Europe/Berlin')
-    ->withoutOverlapping()
+    ->withoutOverlapping(180)
     ->runInBackground();
 
 Schedule::command('projects:health-check --deep')
     ->dailyAt('14:00')
     ->timezone('Europe/Berlin')
-    ->withoutOverlapping()
+    ->withoutOverlapping(180)
     ->runInBackground();
 
 Schedule::command('projects:health-check --deep')
     ->dailyAt('20:00')
     ->timezone('Europe/Berlin')
-    ->withoutOverlapping()
+    ->withoutOverlapping(180)
     ->runInBackground();
 
 /*
@@ -51,7 +51,7 @@ Schedule::command('projects:health-check --deep')
 Schedule::command('sites:check-ssl-expiry')
     ->dailyAt('09:00')
     ->timezone('Europe/Berlin')
-    ->withoutOverlapping()
+    ->withoutOverlapping(120)
     ->runInBackground()
     ->name('ssl-expiry-check')
     ->onOneServer();
@@ -75,7 +75,7 @@ $uptimeEnabled = \App\Models\Setting::getOrConfig('uptime.enabled', 'uptime.enab
 if ($uptimeEnabled) {
     Schedule::command('sites:check-uptime')
         ->cron("*/{$uptimeInterval} * * * *") // Every X minutes
-        ->withoutOverlapping()
+        ->withoutOverlapping(max(1, (int) $uptimeInterval - 1))
         ->runInBackground()
         ->name('live-uptime-monitoring')
         ->onOneServer();
@@ -104,7 +104,7 @@ if (config('backup.enabled', false) && config('backup.schedule.enabled', false))
         ->daily()
         ->at(config('backup.schedule.time', '03:00'))
         ->timezone('Europe/Berlin')
-        ->withoutOverlapping()
+        ->withoutOverlapping(180)
         ->name('scheduled-backups')
         ->onOneServer();
 }
@@ -114,7 +114,7 @@ if (config('backup.enabled', false)) {
     Schedule::job(new \App\Jobs\CleanupOldBackupsJob())
         ->dailyAt('04:00')
         ->timezone('Europe/Berlin')
-        ->withoutOverlapping()
+        ->withoutOverlapping(60)
         ->name('cleanup-old-backups')
         ->onOneServer();
 }
@@ -132,7 +132,7 @@ if (config('backup.enabled', false)) {
 Schedule::job(new \App\Jobs\SyncPhpErrorsJob())
     ->hourly()
     ->timezone('Europe/Berlin')
-    ->withoutOverlapping()
+    ->withoutOverlapping(50)
     ->name('sync-php-errors')
     ->onOneServer();
 
@@ -160,7 +160,7 @@ Schedule::job(new \App\Jobs\SyncPhpErrorsJob())
 Schedule::command('projects:check-domains')
     ->weeklyOn(1, '05:00') // Monday at 5:00 AM
     ->timezone('Europe/Berlin')
-    ->withoutOverlapping()
+    ->withoutOverlapping(180)
     ->runInBackground()
     ->name('domain-expiry-check')
     ->onOneServer();
@@ -178,7 +178,7 @@ Schedule::command('projects:check-domains')
 Schedule::command('security:scan --notify')
     ->weeklyOn(0, '03:00') // Sunday at 3:00 AM
     ->timezone('Europe/Berlin')
-    ->withoutOverlapping()
+    ->withoutOverlapping(720)
     ->runInBackground()
     ->name('security-scan-weekly')
     ->onOneServer();
@@ -196,7 +196,7 @@ Schedule::command('security:scan --notify')
 Schedule::command('todos:send-due-reminders')
     ->hourly()
     ->timezone('Europe/Berlin')
-    ->withoutOverlapping()
+    ->withoutOverlapping(50)
     ->name('todo-due-reminders')
     ->onOneServer();
 
