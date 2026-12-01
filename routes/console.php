@@ -23,20 +23,17 @@ Artisan::command('inspire', function () {
 ScheduleTrail::track(Schedule::command('projects:health-check --deep')
     ->dailyAt('08:00')
     ->timezone('Europe/Berlin')
-    ->withoutOverlapping(180)
-    ->runInBackground(), 'deep-health-check-08', 'deep-health-check');
+    ->withoutOverlapping(180), 'deep-health-check-08', 'deep-health-check');
 
 ScheduleTrail::track(Schedule::command('projects:health-check --deep')
     ->dailyAt('14:00')
     ->timezone('Europe/Berlin')
-    ->withoutOverlapping(180)
-    ->runInBackground(), 'deep-health-check-14', 'deep-health-check');
+    ->withoutOverlapping(180), 'deep-health-check-14', 'deep-health-check');
 
 ScheduleTrail::track(Schedule::command('projects:health-check --deep')
     ->dailyAt('20:00')
     ->timezone('Europe/Berlin')
-    ->withoutOverlapping(180)
-    ->runInBackground(), 'deep-health-check-20', 'deep-health-check');
+    ->withoutOverlapping(180), 'deep-health-check-20', 'deep-health-check');
 
 /*
 |--------------------------------------------------------------------------
@@ -53,7 +50,6 @@ ScheduleTrail::track(Schedule::command('sites:check-ssl-expiry')
     ->dailyAt('09:00')
     ->timezone('Europe/Berlin')
     ->withoutOverlapping(120)
-    ->runInBackground()
     ->name('ssl-expiry-check')
     ->onOneServer(), 'ssl-expiry-check');
 
@@ -77,7 +73,6 @@ if ($uptimeEnabled) {
     ScheduleTrail::track(Schedule::command('sites:check-uptime')
         ->cron("*/{$uptimeInterval} * * * *") // Every X minutes
         ->withoutOverlapping(max(1, (int) $uptimeInterval - 1))
-        ->runInBackground()
         ->name('live-uptime-monitoring')
         ->onOneServer(), 'live-uptime-monitoring');
 }
@@ -162,7 +157,6 @@ ScheduleTrail::track(Schedule::command('projects:check-domains')
     ->weeklyOn(1, '05:00') // Monday at 5:00 AM
     ->timezone('Europe/Berlin')
     ->withoutOverlapping(180)
-    ->runInBackground()
     ->name('domain-expiry-check')
     ->onOneServer(), 'domain-expiry-check');
 
@@ -180,7 +174,6 @@ ScheduleTrail::track(Schedule::command('security:scan --notify')
     ->weeklyOn(0, '03:00') // Sunday at 3:00 AM
     ->timezone('Europe/Berlin')
     ->withoutOverlapping(720)
-    ->runInBackground()
     ->name('security-scan-weekly')
     ->onOneServer(), 'security-scan-weekly');
 

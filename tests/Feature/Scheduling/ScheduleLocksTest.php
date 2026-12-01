@@ -59,3 +59,16 @@ test('the frequent checks keep a lock short enough to run again after a crash', 
     expect($uptime)->not->toBeNull()
         ->and($uptime->expiresAt)->toBeLessThanOrEqual(30);
 });
+
+test('the long checks run inside the cron run, not as background processes', function () {
+    // J1 (1 Dec 2026): on the Hostinger server every runInBackground() job longer than a few
+    // seconds died silently right after schedule:run exited, before saving anything, and kept
+    // its lock. Jobs that run inside schedule:run were not affected.
+    $long = collect(scheduledEvents())->filter(fn ($e) => preg_match(
+        '/projects:health-check|sites:check-ssl-expiry|sites:check-uptime|projects:check-domains|security:scan/',
+        (string) $e->command
+    ));
+
+    expect($long)->toHaveCount(7);
+    $long->each(fn ($e) => expect($e->runInBackground)->toBeFalse("{$e->command} still runs in the background"));
+});
