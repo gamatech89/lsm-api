@@ -65,7 +65,7 @@ class GetProjectTool extends Tool
             ->get(['id', 'title', 'priority', 'status']);
 
         // Get credential labels (not passwords)
-        $credentials = $project->credentials()->get(['id', 'label', 'username']);
+        $credentials = $project->credentials()->get(['id', 'title', 'username']);
 
         $text = "# {$project->name}\n\n";
         $text .= "**URL**: {$project->url}\n";
@@ -107,7 +107,7 @@ class GetProjectTool extends Tool
         if ($credentials->isNotEmpty()) {
             $text .= "## Credentials ({$credentials->count()})\n";
             foreach ($credentials as $cred) {
-                $text .= "- {$cred->label}: {$cred->username} (ID: {$cred->id})\n";
+                $text .= "- {$cred->title}: {$cred->username} (ID: {$cred->id})\n";
             }
             $text .= "\n*Passwords are not accessible via MCP.*\n";
         }
