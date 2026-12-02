@@ -470,20 +470,36 @@ class ProjectController extends Controller
                 $healthData = null;
 
                 if ($hasPlugin) {
-                    // Plugin connected — parse rich health data
+                    // Plugin connected — parse rich health data. The plugin wraps it in
+                    // {success, data}; a page that isn't JSON (a host's bot check, a
+                    // maintenance page) means our plugin didn't answer at all.
                     $healthData = $response->json();
+                    $data = is_array($healthData) && is_array($healthData['data'] ?? null) ? $healthData['data'] : $healthData;
+                    if (! is_array($data) || ! array_intersect_key($data, array_flip(['wordpress', 'php', 'plugins', 'status']))) {
+                        return $this->errorResponse('The site answered, but not our plugin: the host may be blocking LSM (bot protection or firewall).', 502);
+                    }
+
                     $sslInfo = $this->checkSSL($project->url);
 
                     $updateData['last_health_details'] = $healthData;
-                    $updateData['wp_version'] = $healthData['wordpress']['version'] ?? null;
-                    $updateData['php_version'] = $healthData['php']['version'] ?? null;
-                    $updateData['outdated_plugins_count'] = $healthData['plugins']['outdated_count'] ?? 0;
+                    // Only overwrite what the plugin actually sent, so a short answer never wipes known versions.
+                    if (isset($data['wordpress']['version'])) {
+                        $updateData['wp_version'] = $data['wordpress']['version'];
+                    }
+                    if (isset($data['php']['version'])) {
+                        $updateData['php_version'] = $data['php']['version'];
+                    }
+                    if (isset($data['plugins']['outdated_count'])) {
+                        $updateData['outdated_plugins_count'] = (int) $data['plugins']['outdated_count'];
+                    }
                     if ($lsmVersion = LsmPluginVersion::fromHealth($healthData)) {
                         $updateData['lsm_plugin_version'] = $lsmVersion;
                     }
                     $updateData['ssl_status'] = $sslInfo['status'];
                     $updateData['ssl_expires_at'] = $sslInfo['expires_at'] ?? null;
-                    $updateData['health_status'] = $this->determineHealthStatus($healthData);
+                    // The button confirms the site and our plugin answer; outage and other
+                    // states are owned by the uptime check.
+                    $updateData['health_status'] = 'online';
                 } else {
                     // Simple URL check — store basic info
                     $updateData['last_health_details'] = [
@@ -750,21 +766,6 @@ class ProjectController extends Controller
     /**
      * Determine health status based on health check data.
      */
-    private function determineHealthStatus(array $healthData): string
-    {
-        if (!($healthData['ssl']['enabled'] ?? true)) {
-            return 'down_error';
-        }
-
-        if (($healthData['updates']['core_update_available'] ?? false) || 
-            ($healthData['plugins']['outdated_count'] ?? 0) > 5 ||
-            ($healthData['security']['debug_mode'] ?? false)) {
-            return 'updating';
-        }
-
-        return 'online';
-    }
-
     /**
      * Notify team members of status changes.
      */
