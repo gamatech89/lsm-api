@@ -120,9 +120,9 @@ class LsmService
         ];
     }
 
-    public function getAvailableUpdates(): ?array
+    public function getAvailableUpdates(?int $timeout = null): ?array
     {
-        return $this->get('/updates');
+        return $this->get('/updates', [], $timeout);
     }
 
     /**
@@ -334,9 +334,9 @@ class LsmService
      * 
      * @param array $filters Optional filters (type, unresolved, search)
      */
-    public function getPhpErrors(array $filters = []): ?array
+    public function getPhpErrors(array $filters = [], ?int $timeout = null): ?array
     {
-        return $this->get('/errors/list', $filters);
+        return $this->get('/errors/list', $filters, $timeout);
     }
 
     /**
@@ -373,13 +373,13 @@ class LsmService
      * @param int $limit Number of entries to return
      * @param string|null $action Filter by action type
      */
-    public function getActivity(int $limit = 50, ?string $action = null): ?array
+    public function getActivity(int $limit = 50, ?string $action = null, ?int $timeout = null): ?array
     {
         $params = ['limit' => $limit];
         if ($action) {
             $params['action'] = $action;
         }
-        return $this->get('/activity/list', $params);
+        return $this->get('/activity/list', $params, $timeout);
     }
 
     /**
@@ -675,12 +675,12 @@ class LsmService
     // HELPERS
     // =========================================================================
 
-    protected function get(string $endpoint, array $params = []): ?array
+    protected function get(string $endpoint, array $params = [], ?int $timeout = null): ?array
     {
         if (!$this->isConfigured()) return null;
 
         try {
-            $response = Http::timeout(self::DEFAULT_TIMEOUT)
+            $response = Http::timeout($timeout ?? self::DEFAULT_TIMEOUT)
                 ->withHeaders(['X-LSM-Key' => $this->apiKey])
                 ->withOptions(['allow_redirects' => true])
                 ->get($this->baseUrl . $endpoint, $params);

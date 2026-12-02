@@ -231,6 +231,13 @@ Schedule::command('model:prune', ['--model' => \App\Models\UptimeCheck::class])
     ->onOneServer()
     ->name('uptime-checks-prune');
 
+// Site checks around updates (MS1): kept 90 days, see UpdateCheck::prunable().
+Schedule::command('model:prune', ['--model' => \App\Models\UpdateCheck::class])
+    ->dailyAt('02:40')
+    ->timezone('Europe/Berlin')
+    ->onOneServer()
+    ->name('update-checks-prune');
+
 /*
 |--------------------------------------------------------------------------
 | Hardening Pause Backstop

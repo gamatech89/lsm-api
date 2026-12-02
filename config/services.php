@@ -61,4 +61,10 @@ return [
         'password' => env('ROADMAP_PASSWORD'),
     ],
 
+    // MS1 update check. allow_private lets the page checker reach 127.0.0.1 /
+    // private addresses — ONLY for the local WordPress smoke test, never in production.
+    'update_check' => [
+        'allow_private' => (bool) env('UPDATE_CHECK_ALLOW_PRIVATE', false),
+    ],
+
 ];

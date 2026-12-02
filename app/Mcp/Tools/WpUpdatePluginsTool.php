@@ -4,6 +4,8 @@ namespace App\Mcp\Tools;
 
 use App\Models\Project;
 use App\Services\LsmService;
+use App\Services\UpdateCheck\UpdateCheckService;
+use App\Services\UpdateCheck\UpdateCheckSummary;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\Support\Facades\Auth;
 use Laravel\Mcp\Request;
@@ -52,7 +54,10 @@ class WpUpdatePluginsTool extends Tool
 
         try {
             $lsmService = LsmService::for($project);
-            $result = $lsmService->updatePlugins();
+            // MS1: the same before/after site check the app runs, in one process.
+            ['check' => $check, 'result' => $result] = app(UpdateCheckService::class)
+                ->around($project, $user, 'ai', 'plugins_all', null, fn () => $lsmService->updatePlugins());
+            $siteCheck = "\n\n" . UpdateCheckSummary::markdown($check);
 
             if ($result !== null) {
                 $updatedCount = $result['updated'] ?? 0;
@@ -73,10 +78,10 @@ class WpUpdatePluginsTool extends Tool
                     $message .= "All plugins are now up to date.";
                 }
 
-                return Response::text($message);
+                return Response::text($message . $siteCheck);
             }
 
-            return Response::error('Failed to update plugins: No response from WordPress plugin.');
+            return Response::error('Failed to update plugins: No response from WordPress plugin.' . $siteCheck);
         } catch (\Exception $e) {
             return Response::error('Failed to update plugins: ' . $e->getMessage());
         }

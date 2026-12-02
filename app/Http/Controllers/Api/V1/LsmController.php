@@ -5,12 +5,15 @@ namespace App\Http\Controllers\Api\V1;
 use App\Http\Controllers\Controller;
 use App\Jobs\SyncWpAccountsJob;
 use App\Models\Project;
+use App\Models\UpdateCheck;
 use App\Services\LsmService;
 use App\Services\PluginReleaseService;
+use App\Services\UpdateCheck\UpdateCheckService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Validation\Rule;
 
 /**
  * Landeseiten Maintenance Controller
@@ -195,9 +198,11 @@ class LsmController extends Controller
     /**
      * Update all plugins.
      */
-    public function updateAllPlugins(Project $project): JsonResponse
+    public function updateAllPlugins(Project $project, Request $request): JsonResponse
     {
         Gate::authorize('update', $project);
+
+        $check = $this->updateCheckFor($request, $project);
 
         $lsm = LsmService::for($project);
 
@@ -205,7 +210,7 @@ class LsmController extends Controller
             return response()->json(['error' => 'LSM not configured'], 400);
         }
 
-        $result = $lsm->updatePlugins();
+        $result = $this->runUpdate($check, fn () => $lsm->updatePlugins());
 
         if (!$result) {
             return response()->json(['error' => 'Failed to update plugins'], 500);
@@ -222,6 +227,7 @@ class LsmController extends Controller
         Gate::authorize('update', $project);
 
         $request->validate(['slug' => 'required|string']);
+        $check = $this->updateCheckFor($request, $project);
 
         $lsm = LsmService::for($project);
 
@@ -229,7 +235,7 @@ class LsmController extends Controller
             return response()->json(['error' => 'LSM not configured'], 400);
         }
 
-        $result = $lsm->updatePlugin($request->input('slug'));
+        $result = $this->runUpdate($check, fn () => $lsm->updatePlugin($request->input('slug')));
 
         if (!$result) {
             return response()->json(['error' => 'Failed to update plugin'], 500);
@@ -317,9 +323,11 @@ class LsmController extends Controller
     /**
      * Update WordPress core.
      */
-    public function updateCore(Project $project): JsonResponse
+    public function updateCore(Project $project, Request $request): JsonResponse
     {
         Gate::authorize('update', $project);
+
+        $check = $this->updateCheckFor($request, $project);
 
         $lsm = LsmService::for($project);
 
@@ -327,7 +335,7 @@ class LsmController extends Controller
             return response()->json(['error' => 'LSM not configured'], 400);
         }
 
-        $result = $lsm->updateCore();
+        $result = $this->runUpdate($check, fn () => $lsm->updateCore());
 
         return response()->json($result ?? ['error' => 'Failed to update core']);
     }
@@ -539,6 +547,7 @@ class LsmController extends Controller
         Gate::authorize('update', $project);
 
         $request->validate(['slug' => 'required|string']);
+        $check = $this->updateCheckFor($request, $project);
 
         $lsm = LsmService::for($project);
 
@@ -546,7 +555,7 @@ class LsmController extends Controller
             return response()->json(['error' => 'LSM not configured'], 400);
         }
 
-        $result = $lsm->updateTheme($request->input('slug'));
+        $result = $this->runUpdate($check, fn () => $lsm->updateTheme($request->input('slug')));
 
         if (!$result) {
             return response()->json(['error' => 'Failed to update theme'], 500);
@@ -1045,6 +1054,42 @@ class LsmController extends Controller
             'success' => true,
             'data'    => $result,
         ]);
+    }
+
+    /**
+     * The running site check (MS1) this update belongs to, if the caller sent one.
+     * Only a running check of this project is accepted, so the result can't be
+     * written onto another project's or a finished record.
+     */
+    private function updateCheckFor(Request $request, Project $project): ?UpdateCheck
+    {
+        $request->validate([
+            'update_check_id' => [
+                'nullable',
+                'integer',
+                Rule::exists('update_checks', 'id')
+                    ->where('project_id', $project->id)
+                    ->where('status', UpdateCheck::STATUS_RUNNING),
+            ],
+        ]);
+
+        return $request->filled('update_check_id') ? UpdateCheck::find($request->integer('update_check_id')) : null;
+    }
+
+    /**
+     * Run the update call and, with a check, store the plugin's answer on it ourselves
+     * (the web app never hands the result over, so it can't be forged).
+     */
+    private function runUpdate(?UpdateCheck $check, callable $call): ?array
+    {
+        $t0 = now();
+        $result = $call();
+
+        if ($check !== null) {
+            app(UpdateCheckService::class)->recordUpdateResult($check, $result, UpdateCheckService::secondsSince($t0));
+        }
+
+        return $result;
     }
 }
 
