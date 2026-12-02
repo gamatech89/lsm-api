@@ -40,7 +40,7 @@ class VaultResource extends Resource
 
         // Build query based on role
         $query = Credential::with(['project:id,name'])
-            ->select(['id', 'project_id', 'label', 'username', 'url', 'type', 'updated_at']);
+            ->select(['id', 'project_id', 'title', 'username', 'url', 'type', 'updated_at']);
 
         if ($user->role === 'developer') {
             $query->whereHas('project.developers', fn($q) => $q->where('user_id', $user->id));
@@ -49,7 +49,7 @@ class VaultResource extends Resource
         }
         // Admin sees all
 
-        $credentials = $query->orderBy('project_id')->orderBy('label')->get();
+        $credentials = $query->orderBy('project_id')->orderBy('title')->get();
 
         // Group by project
         $byProject = $credentials->groupBy('project.name')->map(function ($projectCredentials, $projectName) {
@@ -57,7 +57,7 @@ class VaultResource extends Resource
                 'project' => $projectName,
                 'credentials' => $projectCredentials->map(fn($c) => [
                     'id' => $c->id,
-                    'label' => $c->label,
+                    'label' => $c->title, // key kept for MCP clients; the column is title
                     'username' => $c->username,
                     'url' => $c->url,
                     'type' => $c->type,
