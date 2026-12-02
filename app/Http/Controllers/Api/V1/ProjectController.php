@@ -103,6 +103,7 @@ class ProjectController extends Controller
                   ->orWhere('url', 'like', "%{$search}%")
                   ->orWhere('client_email', 'like', "%{$search}%")
                   ->orWhere('project_external_id', 'like', "%{$search}%");
+                $this->orWhereProjectNumber($q, $search);
             });
         }
 
@@ -126,6 +127,22 @@ class ProjectController extends Controller
      * @param Request $request
      * @return JsonResponse
      */
+    /**
+     * WV / LP numbers (T1): maintenance_id holds the WV number, the only number most
+     * projects have. The data mixes "wv10255" and "WV10209-1", so match it as typed
+     * (LIKE is case-insensitive here) and also without spaces or dashes ("WV 10255").
+     */
+    private function orWhereProjectNumber($q, string $search): void
+    {
+        $q->orWhere('maintenance_id', 'like', "%{$search}%");
+
+        $compact = (string) preg_replace('/[\s_-]+/', '', $search);
+        if ($compact !== '' && $compact !== $search) {
+            $q->orWhere('maintenance_id', 'like', "%{$compact}%")
+              ->orWhere('project_external_id', 'like', "%{$compact}%");
+        }
+    }
+
     public function quickSearch(Request $request): JsonResponse
     {
         $user = $request->user();
@@ -161,6 +178,7 @@ class ProjectController extends Controller
               ->orWhere('url', 'like', "%{$search}%")
               ->orWhere('project_external_id', 'like', "%{$search}%")
               ->orWhere('id', '=', is_numeric($search) ? (int)$search : 0);
+            $this->orWhereProjectNumber($q, $search);
         });
 
         $projects = $query->limit(5)->get();
