@@ -131,10 +131,7 @@ class LsmController extends Controller
         );
 
         if (!$result || !isset($result['login_url'])) {
-            return response()->json([
-                'error' => 'Failed to generate login token',
-                'details' => $result
-            ], 500);
+            return $this->pluginAction($lsm, $result ? ['success' => false] + $result : null, 'WordPress login failed');
         }
 
         return response()->json([
@@ -329,7 +326,7 @@ class LsmController extends Controller
 
         $result = $lsm->updateCore();
 
-        return response()->json($result ?? ['error' => 'Failed to update core']);
+        return $this->pluginAction($lsm, $result, 'Failed to update core');
     }
 
     /**
@@ -347,7 +344,7 @@ class LsmController extends Controller
 
         $result = $lsm->optimizeDatabase();
 
-        return response()->json($result ?? ['error' => 'Failed to optimize database']);
+        return $this->pluginAction($lsm, $result, 'Failed to optimize database');
     }
 
     /**
@@ -374,7 +371,7 @@ class LsmController extends Controller
 
         $result = $lsm->cleanupDatabase($options);
 
-        return response()->json($result ?? ['error' => 'Failed to cleanup database']);
+        return $this->pluginAction($lsm, $result, 'Failed to cleanup database');
     }
 
     /**
@@ -409,6 +406,9 @@ class LsmController extends Controller
         }
 
         $result = $lsm->flushRewriteRules();
+        if ($result === null) {
+            return $this->pluginAction($lsm, null, 'Failed to flush rewrite rules');
+        }
 
         return response()->json([
             'success' => true,
@@ -450,7 +450,7 @@ class LsmController extends Controller
 
         $result = $lsm->enableMaintenance();
 
-        return response()->json($result ?? ['error' => 'Failed to enable maintenance mode']);
+        return $this->pluginAction($lsm, $result, 'Failed to enable maintenance mode');
     }
 
     /**
@@ -468,7 +468,7 @@ class LsmController extends Controller
 
         $result = $lsm->disableMaintenance();
 
-        return response()->json($result ?? ['error' => 'Failed to disable maintenance mode']);
+        return $this->pluginAction($lsm, $result, 'Failed to disable maintenance mode');
     }
 
     /**
@@ -486,7 +486,7 @@ class LsmController extends Controller
 
         $result = $lsm->disableAllPlugins();
 
-        return response()->json($result ?? ['error' => 'Failed to disable plugins']);
+        return $this->pluginAction($lsm, $result, 'Failed to disable plugins');
     }
 
     /**
@@ -504,7 +504,7 @@ class LsmController extends Controller
 
         $result = $lsm->restorePlugins();
 
-        return response()->json($result ?? ['error' => 'Failed to restore plugins']);
+        return $this->pluginAction($lsm, $result, 'Failed to restore plugins');
     }
 
     /**
@@ -528,7 +528,7 @@ class LsmController extends Controller
 
         $result = $lsm->activateTheme($slug);
 
-        return response()->json($result ?? ['error' => 'Failed to activate theme']);
+        return $this->pluginAction($lsm, $result, 'Failed to activate theme');
     }
 
     /**
@@ -570,7 +570,7 @@ class LsmController extends Controller
 
         $result = $lsm->switchTheme();
 
-        return response()->json($result ?? ['error' => 'Failed to switch theme']);
+        return $this->pluginAction($lsm, $result, 'Failed to switch theme');
     }
 
     /**
@@ -588,7 +588,7 @@ class LsmController extends Controller
 
         $result = $lsm->emergencyRecovery();
 
-        return response()->json($result ?? ['error' => 'Failed to execute emergency recovery']);
+        return $this->pluginAction($lsm, $result, 'Failed to execute emergency recovery');
     }
     /**
      * Download the LSM plugin zip attached to the latest GitHub release.
@@ -1046,5 +1046,25 @@ class LsmController extends Controller
             'data'    => $result,
         ]);
     }
-}
 
+    /**
+     * The answer for a WordPress action (U4): the plugin result when it worked, otherwise
+     * 502 with the reason in plain words, so the app never shows "done" for a failure.
+     */
+    private function pluginAction(LsmService $lsm, ?array $result, string $failed): JsonResponse
+    {
+        if ($result !== null && (($result['success'] ?? true) !== false)) {
+            return response()->json($result);
+        }
+
+        $reason = $result !== null
+            ? ($result['message'] ?? $result['error'] ?? null)
+            : $lsm->lastFailure();
+
+        return response()->json([
+            'success' => false,
+            'error' => $failed,
+            'message' => $failed . (is_string($reason) && $reason !== '' ? ': ' . $reason : '.'),
+        ], 502);
+    }
+}

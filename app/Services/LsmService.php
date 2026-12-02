@@ -13,9 +13,50 @@ class LsmService
     protected const DEFAULT_TIMEOUT = 30;
     protected const UPDATE_TIMEOUT = 120;
 
+    public const NOT_OUR_PLUGIN = 'the site answered, but not our plugin: the host may be blocking LSM (bot protection or firewall).';
+
     protected Project $project;
     protected ?string $apiKey;
     protected string $baseUrl;
+    protected ?string $lastFailure = null;
+
+    /** A failed request in plain words: no answer, DNS, SSL, or a refused connection. */
+    public static function describeException(\Throwable $e): string
+    {
+        $m = $e->getMessage();
+
+        return match (true) {
+            str_contains($m, 'cURL error 28') || stripos($m, 'timed out') !== false => 'the site did not answer in time.',
+            str_contains($m, 'cURL error 6:') || stripos($m, 'Could not resolve') !== false => "the site's address could not be found (DNS).",
+            str_contains($m, 'cURL error 35') || str_contains($m, 'cURL error 60') || stripos($m, 'SSL') !== false => 'the secure (SSL) connection to the site failed.',
+            str_contains($m, 'cURL error 7:') || stripos($m, 'Failed to connect') !== false => "the site's server refused the connection.",
+            default => 'the site could not be reached (' . mb_substr($m, 0, 120) . ').',
+        };
+    }
+
+    /** An error answer in plain words: firewall page, rejected key, outdated plugin, or the plugin's own message. */
+    public static function describeResponse(Response $response): string
+    {
+        $status = $response->status();
+        $json = $response->json();
+
+        if (! is_array($json)) {
+            return in_array($status, [401, 403, 406, 429, 503], true)
+                ? "the site's firewall or bot protection blocked the request (HTTP {$status})."
+                : ($status >= 500 ? "the site had a server error (HTTP {$status})." : "the site answered with HTTP {$status} instead of our plugin.");
+        }
+        if ($status === 401) {
+            return "the plugin rejected LSM's connection key (it may have been changed on the site).";
+        }
+        if ($status === 404 && ($json['code'] ?? null) === 'rest_no_route') {
+            return 'the LSM plugin on the site does not have this function (outdated or deactivated).';
+        }
+        $message = $json['message'] ?? $json['error'] ?? null;
+
+        return is_string($message) && $message !== ''
+            ? "the plugin answered: {$message} (HTTP {$status})."
+            : "the plugin answered with HTTP {$status}.";
+    }
 
     public function __construct(Project $project)
     {
@@ -60,13 +101,13 @@ class LsmService
             
             return [
                  'connected' => false,
-                 'error' => "HTTP {$response->status()}",
+                 'error' => $response->successful() ? self::NOT_OUR_PLUGIN : self::describeResponse($response),
                  'body' => $response->body()
             ];
         } catch (\Exception $e) {
             return [
                 'connected' => false,
-                'error' => $e->getMessage(),
+                'error' => self::describeException($e),
             ];
         }
     }
@@ -675,9 +716,19 @@ class LsmService
     // HELPERS
     // =========================================================================
 
+    /**
+     * Why the last plugin call failed, in plain words for the team (U4), or null when
+     * it worked. Set by get() / post() on every call.
+     */
+    public function lastFailure(): ?string
+    {
+        return $this->lastFailure;
+    }
+
     protected function get(string $endpoint, array $params = []): ?array
     {
         if (!$this->isConfigured()) return null;
+        $this->lastFailure = null;
 
         try {
             $response = Http::timeout(self::DEFAULT_TIMEOUT)
@@ -685,8 +736,9 @@ class LsmService
                 ->withOptions(['allow_redirects' => true])
                 ->get($this->baseUrl . $endpoint, $params);
 
-            return $this->handleResponse($response);
+            return $this->handleResponse($response, $endpoint);
         } catch (\Exception $e) {
+            $this->lastFailure = self::describeException($e);
             Log::error("LSM API Error ({$endpoint}): {$e->getMessage()}");
             return null;
         }
@@ -695,6 +747,7 @@ class LsmService
     protected function post(string $endpoint, array $data = [], ?int $timeout = null): ?array
     {
         if (!$this->isConfigured()) return null;
+        $this->lastFailure = null;
 
         try {
             // Authenticate via header — keeps the secret out of URLs and access logs.
@@ -704,22 +757,32 @@ class LsmService
                 ->asJson() // Ensure JSON content type
                 ->post($this->baseUrl . $endpoint, $data);
 
-            return $this->handleResponse($response);
+            return $this->handleResponse($response, $endpoint);
         } catch (\Exception $e) {
+            $this->lastFailure = self::describeException($e);
             Log::error("LSM API Error ({$endpoint}): {$e->getMessage()}");
             return null;
         }
     }
 
-    protected function handleResponse(Response $response): ?array
+    protected function handleResponse(Response $response, string $endpoint = ''): ?array
     {
+        $host = parse_url($this->baseUrl, PHP_URL_HOST);
+
         if (!$response->successful()) {
-            Log::warning("LSM API Error: {$response->status()} - {$response->body()}");
+            $this->lastFailure = self::describeResponse($response);
+            Log::warning("LSM API Error ({$endpoint}) {$host}: HTTP {$response->status()} - " . mb_substr($response->body(), 0, 300));
             return null;
         }
 
         $json = $response->json();
-        
+        if (!is_array($json)) {
+            // 200 but not JSON: a host's bot check or a cached page answered, not our plugin.
+            $this->lastFailure = self::NOT_OUR_PLUGIN;
+            Log::warning("LSM API Error ({$endpoint}) {$host}: HTTP {$response->status()} without a plugin answer");
+            return null;
+        }
+
         // LSM standard response is { success: true, data: ... }
         if (isset($json['success']) && $json['success'] && isset($json['data'])) {
             return $json['data'];
