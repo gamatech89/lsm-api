@@ -23,7 +23,7 @@ final class ScheduleTrail
             ->sendOutputTo(storage_path('logs/schedule-' . ($outputName ?? $name) . '.log'))
             ->before(function () use ($name) {
                 Cache::put(self::key($name), microtime(true), now()->addDay());
-                Log::channel('schedule')->info("started {$name}", ['pid' => getmypid()]);
+                Log::channel('schedule')->info("started {$name}"); // no getmypid(): disabled on the Hostinger server
             })
             ->after(function () use ($event, $name) {
                 $startedAt = Cache::pull(self::key($name));
